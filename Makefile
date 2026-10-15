@@ -58,9 +58,9 @@ CPP_SRC = $(wildcard *.cpp) \
 IMG =     $(wildcard *.png)
 
 ifeq ($(WSL),1)
-IMLIB2_LIB  = -lfreetype -lbz2 -lpng -lz -lImlib2
+IMLIB2_LIB  = -lfreetype -lbz2 -lpng -lz -lImlib2 -ldl
 else
-IMLIB2_LIB  = -Llib/imlib2 -lfreetype -lbz2 -lpng16 -lz -lImlib2
+IMLIB2_LIB  = -Llib/imlib2 -lfreetype -lbz2 -lpng16 -lz -lImlib2 -ldl
 endif
 
 OBJ	= $(C_SRC:%.c=$(BUILDDIR)/%.c.o) $(CPP_SRC:%.cpp=$(BUILDDIR)/%.cpp.o) $(IMG:%.png=$(BUILDDIR)/%.png.o)
