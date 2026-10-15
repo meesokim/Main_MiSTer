@@ -107,18 +107,19 @@ static void zmx_update_diagnostic_file(int enabled)
 	}
 }
 
+static uint32_t zmx_enabled = 0;
+
 void zmx_service_poll()
 {
 	static uint32_t poll_tick = 0;
-	static uint32_t enabled = 1;
 
 	// Check status periodically every ~512 polls (~20-50ms) to avoid overhead
 	if ((++poll_tick & 0x1FF) == 0) {
-		enabled = user_io_status_get("[19:18]");
-		zmx_update_diagnostic_file(enabled);
+		zmx_enabled = user_io_status_get("[19:18]");
+		zmx_update_diagnostic_file(zmx_enabled);
 	}
 
-	if (!enabled) {
+	if (!zmx_enabled) {
 		if (zmx_active) zmx_service_stop();
 		return;
 	}
@@ -127,22 +128,27 @@ void zmx_service_poll()
 		zmx_service_init("/media/fat/games/MSX");
 	}
 
-	// High-performance adaptive spin-burst loop with single-session SPI:
-	// Eliminates redundant CS toggles and cmd bytes. Reads status + addr and
-	// writes rdata back in a single contiguous SPI transaction.
-	// Max consecutive transactions per burst: 4096
-	// Max idle spin polls before relinquishing: 96 (~80-120us)
+	// High-performance adaptive spin-burst loop with direct fast SPI:
+	// Eliminates redundant AXI read bus stalls on writes, and reads status + addr
+	// and writes rdata back with minimum round-trip latency.
 	int tx_count = 0;
 	int idle_count = 0;
 
-	while (tx_count < 4096 && idle_count < 96) {
+	while (tx_count < 256 && idle_count < 4) {
 		total_polls++;
 
 		// 1. Single SPI session start: Poll FPGA for pending transaction
-		spi_uio_cmd_cont(CMD_ZMX_POLL);
-		uint16_t status = spi_w(0);
+		EnableIO();
+		fpga_spi_write16_fast(CMD_ZMX_POLL);
+		uint16_t status = fpga_spi_read16_fast();
 
 		last_status = status;
+		uint8_t core_reset = (status >> 7) & 0x01;
+		if (core_reset) {
+			printf("[ZMX] Core RESET detected from FPGA, resetting zmxdrive\n");
+			reset();
+		}
+
 		uint8_t pending = status & 0x01;
 		if (!pending) {
 			DisableIO();
@@ -154,10 +160,10 @@ void zmx_service_poll()
 		idle_count = 0;
 		tx_count++;
 
-		uint8_t cmd = (status >> 1) & 0x7F;
+		uint8_t cmd = (status >> 1) & 0x3F;
 
 		// 2. Read 16-bit address in the SAME SPI session
-		uint16_t addr = spi_w(0);
+		uint16_t addr = fpga_spi_read16_fast();
 
 		uint8_t wdata = 0;
 		uint8_t rdata = 0xFF;
@@ -165,19 +171,23 @@ void zmx_service_poll()
 		if (cmd == 0x01 || cmd == 0x11 || cmd == 0x03) {
 			// Memory Write (WR_SLTSL1, WR_SLTSL2) or IO Write (WR_IO)
 			// Read write data from FPGA
-			uint16_t wdata_word = spi_w(0);
+			uint16_t wdata_word = fpga_spi_read16_fast();
 			wdata = wdata_word & 0xFF;
 			msxwrite(cmd, addr, wdata);
 
 			// Acknowledge completion and clear pending -> releases CPU WAIT!
-			spi_w(0);
+			fpga_spi_write16_fast(0);
+			// Hardware barrier: flush write and ensure FPGA latches strobe before disabling IO
+			fpga_spi_barrier();
 			DisableIO();
 		} else {
 			// Memory Read (RD_SLTSL1, RD_SLTSL2) or IO Read (RD_IO)
 			rdata = msxread(cmd, addr);
 
 			// Send rdata back to FPGA immediately -> latches data & releases CPU WAIT!
-			spi_w(rdata);
+			fpga_spi_write16_fast(rdata);
+			// Hardware barrier: flush write and ensure FPGA latches slt_rdata before disabling IO
+			fpga_spi_barrier();
 			DisableIO();
 		}
 
@@ -191,6 +201,12 @@ void zmx_service_poll()
 		last_wdata = wdata;
 		last_rdata = rdata;
 
+		history[hist_idx].cmd = cmd;
+		history[hist_idx].addr = addr;
+		history[hist_idx].wdata = wdata;
+		history[hist_idx].rdata = rdata;
+		hist_idx = (hist_idx + 1) % 8;
+
 		// Any slot memory transaction (RD_SLTSL1, RD_SLTSL2, WR_SLTSL1, WR_SLTSL2)
 		if (cmd == 0x00 || cmd == 0x10 || cmd == 0x01 || cmd == 0x11) {
 			total_slot_tx++;
@@ -200,6 +216,12 @@ void zmx_service_poll()
 			last_slot_rdata = rdata;
 		}
 	}
+}
+
+void zmx_service_reset()
+{
+	printf("[ZMX] Reset requested: resetting zmxdrive mapper & slot state\n");
+	reset();
 }
 
 void zmx_service_stop()
@@ -221,11 +243,17 @@ int zmx_service_mount(const char *filepath)
 		zmx_service_init(dir);
 	}
 
+	// Reset mapper and slot state before loading new ROM to prevent stale mapper state
+	reset();
+
 	// Auto-enable ZMX Bridge to Slot 1 if disabled
 	uint32_t enabled = user_io_status_get("[19:18]");
 	if (enabled == 0) {
 		user_io_status_set("[19:18]", 1);
+		zmx_enabled = 1;
 		printf("[ZMX] Auto-enabled ZMX Bridge to Slot 1\n");
+	} else {
+		zmx_enabled = enabled;
 	}
 
 	// Reset slot transaction log for clean boot capture
@@ -246,5 +274,6 @@ int zmx_service_mount(const char *filepath)
 void zmx_service_umount()
 {
 	zmx_umount_rom();
+	reset();
 }
 

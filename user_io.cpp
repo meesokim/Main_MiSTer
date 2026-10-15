@@ -599,6 +599,11 @@ void user_io_status_set(const char *opt, uint32_t value, int ex)
 		for (uint32_t i = 0; i < sizeof(cur_status); i += 2) spi_w((cur_status[i + 1] << 8) | cur_status[i]);
 		DisableIO();
 	}
+
+	if (is_msx() && !strcmp(opt, "[0]") && value == 1)
+	{
+		zmx_service_reset();
+	}
 }
 
 int user_io_status_save(const char *filename)
@@ -2741,19 +2746,23 @@ int user_io_file_tx(const char* name, unsigned char index, char opensave, char m
 
 	if (is_msx())
 	{
-		FileClose(&f);
-		printf("[MSX] Load ROM requested: %s\n", name);
-		int ret = zmx_service_mount(name);
-		if (ret)
+		int namelen = strlen(name);
+		if (namelen > 4 && !strcasecmp(name + namelen - 4, ".rom"))
 		{
-			// Always reset core after ROM mount so BIOS boots into the newly mounted cartridge
-			printf("[MSX] Resetting core after ROM mount\n");
-			user_io_status_set("[0]", 1);
-			usleep(50000);
-			user_io_status_set("[0]", 0);
-			return 1;
+			FileClose(&f);
+			printf("[MSX] Load ROM requested: %s\n", name);
+			int ret = zmx_service_mount(name);
+			if (ret)
+			{
+				// Always reset core after ROM mount so BIOS boots into the newly mounted cartridge
+				printf("[MSX] Resetting core after ROM mount\n");
+				user_io_status_set("[0]", 1);
+				usleep(50000);
+				user_io_status_set("[0]", 0);
+				return 1;
+			}
+			return 0;
 		}
-		return 0;
 	}
 
 	uint32_t bytes2send = f.size;
@@ -3573,7 +3582,6 @@ void user_io_poll()
 	}
 
 	if (is_archie()) archie_poll();
-	if (is_msx()) zmx_service_poll();
 	if (core_type == CORE_TYPE_SHARPMZ) sharpmz_poll();
 
 	static uint8_t leds = 0;

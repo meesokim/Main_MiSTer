@@ -13,9 +13,6 @@ extern unsigned char charfont[256][8];
 #define KOREAN_START_SLOT 151
 #define KOREAN_MAX_SLOTS  105
 
-static uint16_t unicode_to_index[KOREAN_MAX_SLOTS];
-static int mapped_count = 0;
-static int next_slot = 0;
 
 static const int jung_to_lookup_idx[21] = {
 	3,  4,  5,  6,  7,  10, 11, 12, 13, 14,
@@ -135,79 +132,96 @@ void generate_hangul_bitmap(uint16_t unicode_char, unsigned char out_bitmap[8])
 	for (int i = 0; i < 8; i++) out_bitmap[i] |= onsetData[idx][onset_pos + i];
 }
 
+static uint8_t unicode_to_slot_lut[11172]; // 0xAC00 to 0xD7A3: 0 = unmapped, >0 = slot index
+static uint16_t slot_to_unicode[KOREAN_MAX_SLOTS];
+static int static_slot_count = 0;
+static int next_dynamic_slot = 0;
+
 void reset_korean_map()
 {
-	mapped_count = 0;
-	next_slot = 0;
-	memset(unicode_to_index, 0, sizeof(unicode_to_index));
+	// Preserve pre-rendered static dictionary slots (0 .. static_slot_count - 1)
+	// Only reset dynamically allocated slots
+	for (int i = static_slot_count; i < KOREAN_MAX_SLOTS; i++)
+	{
+		uint16_t old_u = slot_to_unicode[i];
+		if (old_u >= 0xAC00 && old_u <= 0xD7A3)
+		{
+			unicode_to_slot_lut[old_u - 0xAC00] = 0;
+		}
+		slot_to_unicode[i] = 0;
+	}
+	next_dynamic_slot = 0;
 }
 
 uint16_t get_mapped_unicode(unsigned char c)
 {
-	if (c >= KOREAN_START_SLOT && c < KOREAN_START_SLOT + mapped_count)
+	if (c >= KOREAN_START_SLOT && c < KOREAN_START_SLOT + KOREAN_MAX_SLOTS)
 	{
-		return unicode_to_index[c - KOREAN_START_SLOT];
+		return slot_to_unicode[c - KOREAN_START_SLOT];
 	}
 	return 0;
 }
 
-// Translates a UTF-8 Unicode point to a mapped slot index, updating the slot on-the-fly
-static unsigned char get_hangul_slot(uint16_t u_char)
+// O(1) Hangul slot lookup & dynamic allocation
+static inline unsigned char get_hangul_slot(uint16_t u_char)
 {
-	// Search if already mapped
-	for (int i = 0; i < mapped_count; i++)
+	if (u_char >= 0xAC00 && u_char <= 0xD7A3)
 	{
-		if (unicode_to_index[i] == u_char)
+		uint8_t slot = unicode_to_slot_lut[u_char - 0xAC00];
+		if (slot) return slot; // 1-clock O(1) instant return!
+
+		// Dynamic slot round-robin allocation
+		int dyn_slots = KOREAN_MAX_SLOTS - static_slot_count;
+		if (dyn_slots <= 0) dyn_slots = 1;
+		int slot_idx = static_slot_count + (next_dynamic_slot % dyn_slots);
+		next_dynamic_slot = (next_dynamic_slot + 1) % dyn_slots;
+
+		uint16_t old_u = slot_to_unicode[slot_idx];
+		if (old_u >= 0xAC00 && old_u <= 0xD7A3)
 		{
-			return (unsigned char)(KOREAN_START_SLOT + i);
+			unicode_to_slot_lut[old_u - 0xAC00] = 0;
 		}
+
+		uint8_t new_slot = (uint8_t)(KOREAN_START_SLOT + slot_idx);
+		slot_to_unicode[slot_idx] = u_char;
+		unicode_to_slot_lut[u_char - 0xAC00] = new_slot;
+
+		// Generate bitmap on-the-fly and write directly to charfont
+		unsigned char bmp[8];
+		generate_hangul_bitmap(u_char, bmp);
+		memcpy(charfont[new_slot], bmp, 8);
+
+		return new_slot;
 	}
-
-	// Not mapped yet. Allocate a slot.
-	int slot_idx = 0;
-	if (mapped_count < KOREAN_MAX_SLOTS)
-	{
-		slot_idx = mapped_count++;
-	}
-	else
-	{
-		// Wrap around / reuse oldest allocated slots
-		slot_idx = next_slot;
-		next_slot = (next_slot + 1) % KOREAN_MAX_SLOTS;
-	}
-
-	unicode_to_index[slot_idx] = u_char;
-	
-	// Generate the Hangul bitmap
-	unsigned char bmp[8];
-	generate_hangul_bitmap(u_char, bmp);
-
-	// Write directly to the charfont table at this slot
-	memcpy(charfont[KOREAN_START_SLOT + slot_idx], bmp, 8);
-
-	return (unsigned char)(KOREAN_START_SLOT + slot_idx);
+	return '?';
 }
 
-// Decodes a UTF-8 character from reference pointer and increments the pointer
-static uint32_t decode_utf8(const char* &s)
+// Decodes a UTF-8 character with bounds-checking to prevent overruns on truncated bytes
+static inline uint32_t decode_utf8(const char* &s)
 {
 	uint32_t c = (unsigned char)*s++;
-	if (c < 0x80) return c;
+	if (c < 0x80 || !c) return c;
 	if ((c & 0xE0) == 0xC0)
 	{
+		if (!*s) return c;
 		uint32_t c2 = (unsigned char)*s++;
 		return ((c & 0x1F) << 6) | (c2 & 0x3F);
 	}
 	if ((c & 0xF0) == 0xE0)
 	{
+		if (!*s) return c;
 		uint32_t c2 = (unsigned char)*s++;
+		if (!*s) return c;
 		uint32_t c3 = (unsigned char)*s++;
 		return ((c & 0x0F) << 12) | ((c2 & 0x3F) << 6) | (c3 & 0x3F);
 	}
 	if ((c & 0xF8) == 0xF0)
 	{
+		if (!*s) return c;
 		uint32_t c2 = (unsigned char)*s++;
+		if (!*s) return c;
 		uint32_t c3 = (unsigned char)*s++;
+		if (!*s) return c;
 		uint32_t c4 = (unsigned char)*s++;
 		return ((c & 0x07) << 18) | ((c2 & 0x3F) << 12) | ((c3 & 0x3F) << 6) | (c4 & 0x3F);
 	}
@@ -275,71 +289,115 @@ static const TranslationEntry translation_dict[] = {
 	{ "Audio", "오디오" },
 	{ "Cold reboot", "콜드 재부팅" }
 };
-#include <vector>
-#include <algorithm>
+
+struct DictEntry {
+	const char* english;
+	size_t en_len;
+	char premapped_ko[128];
+	size_t premapped_len;
+};
 
 static const int dict_size = sizeof(translation_dict) / sizeof(translation_dict[0]);
-
-static std::vector<TranslationEntry> sorted_dict;
+static DictEntry sorted_dict[dict_size];
 static bool dict_initialized = false;
 
 static void initialize_dictionary()
 {
 	if (dict_initialized) return;
+
+	// 1. Pre-render and assign permanent slots for all Korean characters in translation dictionary
 	for (int i = 0; i < dict_size; i++)
 	{
-		sorted_dict.push_back(translation_dict[i]);
+		const char* s = translation_dict[i].korean;
+		while (*s)
+		{
+			uint32_t u_char = decode_utf8(s);
+			if (u_char >= 0xAC00 && u_char <= 0xD7A3)
+			{
+				if (!unicode_to_slot_lut[u_char - 0xAC00] && static_slot_count < KOREAN_MAX_SLOTS - 5)
+				{
+					int slot_idx = static_slot_count++;
+					uint8_t slot = (uint8_t)(KOREAN_START_SLOT + slot_idx);
+					slot_to_unicode[slot_idx] = (uint16_t)u_char;
+					unicode_to_slot_lut[u_char - 0xAC00] = slot;
+
+					unsigned char bmp[8];
+					generate_hangul_bitmap((uint16_t)u_char, bmp);
+					memcpy(charfont[slot], bmp, 8);
+				}
+			}
+		}
 	}
-	std::sort(sorted_dict.begin(), sorted_dict.end(), [](const TranslationEntry& a, const TranslationEntry& b) {
-		return strlen(a.english) > strlen(b.english);
-	});
+
+	// 2. Pre-compile Korean translations into single-byte mapped Hangul slot sequences
+	for (int i = 0; i < dict_size; i++)
+	{
+		sorted_dict[i].english = translation_dict[i].english;
+		sorted_dict[i].en_len = strlen(translation_dict[i].english);
+
+		char* dest = sorted_dict[i].premapped_ko;
+		char* dest_end = dest + sizeof(sorted_dict[i].premapped_ko) - 1;
+		const char* src = translation_dict[i].korean;
+
+		while (*src && dest < dest_end)
+		{
+			const char* prev_src = src;
+			uint32_t u = decode_utf8(src);
+			if (u >= 0xAC00 && u <= 0xD7A3)
+			{
+				*dest++ = (char)get_hangul_slot((uint16_t)u);
+			}
+			else
+			{
+				int bytes = src - prev_src;
+				for (int b = 0; b < bytes && dest < dest_end; b++)
+				{
+					*dest++ = prev_src[b];
+				}
+			}
+		}
+		*dest = '\0';
+		sorted_dict[i].premapped_len = dest - sorted_dict[i].premapped_ko;
+	}
+
+	// 3. Sort dictionary by english length descending (longest prefix match first)
+	for (int i = 0; i < dict_size - 1; i++)
+	{
+		for (int j = i + 1; j < dict_size; j++)
+		{
+			if (sorted_dict[j].en_len > sorted_dict[i].en_len)
+			{
+				DictEntry temp = sorted_dict[i];
+				sorted_dict[i] = sorted_dict[j];
+				sorted_dict[j] = temp;
+			}
+		}
+	}
+
 	dict_initialized = true;
 }
 
-// Translates prefix if a match is found
-static std::string translate_prefix(const std::string& input)
+static inline bool find_dict_match(const char* stripped, const DictEntry** out_entry, const char** out_remaining)
 {
-	size_t lead_spaces = 0;
-	while (lead_spaces < input.length() && input[lead_spaces] == ' ')
-	{
-		lead_spaces++;
-	}
-	std::string stripped = input.substr(lead_spaces);
+	char first = stripped[0];
+	if (!first) return false;
 
-	initialize_dictionary();
-	for (const auto& entry : sorted_dict)
+	for (int i = 0; i < dict_size; i++)
 	{
-		std::string en = entry.english;
-		std::string ko = entry.korean;
-
-		if (stripped.compare(0, en.length(), en) == 0)
+		const DictEntry& e = sorted_dict[i];
+		if (e.english[0] == first && strncmp(stripped, e.english, e.en_len) == 0)
 		{
-			std::string remaining = stripped.substr(en.length());
-			return std::string(lead_spaces, ' ') + ko + remaining;
+			*out_entry = &e;
+			*out_remaining = stripped + e.en_len;
+			return true;
 		}
 	}
-	return input;
+	return false;
 }
 
-const char* translate_and_map(const char* s)
+// Maps UTF-8 Korean string into dest buffer using dynamic Hangul slots
+static char* map_hangul_to_buffer(const char* src, char* dest, char* dest_end)
 {
-	if (!s) return "";
-
-	// Static circular buffer
-	static char out_bufs[4][512];
-	static int out_buf_idx = 0;
-
-	char* out = out_bufs[out_buf_idx];
-	out_buf_idx = (out_buf_idx + 1) % 4;
-
-	// First, translate the string if it's English
-	std::string translated = translate_prefix(s);
-
-	// Map any UTF-8 Korean character to dynamic single-byte index slots
-	const char* src = translated.c_str();
-	char* dest = out;
-	char* dest_end = out + 511;
-
 	while (*src && dest < dest_end)
 	{
 		const char* prev_src = src;
@@ -347,14 +405,11 @@ const char* translate_and_map(const char* s)
 
 		if (u_char >= 0xAC00 && u_char <= 0xD7A3)
 		{
-			// Map Korean character to single-byte slot index
-			unsigned char slot = get_hangul_slot(u_char);
-			*dest++ = slot;
+			unsigned char slot = get_hangul_slot((uint16_t)u_char);
+			*dest++ = (char)slot;
 		}
 		else
 		{
-			// Copy character as-is (might be 1 or more bytes, but decode_utf8 consumes the bytes)
-			// For simplicity and compatibility, copy the raw byte sequence of this code point
 			int bytes_to_copy = src - prev_src;
 			for (int b = 0; b < bytes_to_copy && dest < dest_end; b++)
 			{
@@ -362,7 +417,84 @@ const char* translate_and_map(const char* s)
 			}
 		}
 	}
-	*dest = '\0';
+	return dest;
+}
 
+const char* translate_and_map(const char* s)
+{
+	if (!s || !*s) return "";
+
+	initialize_dictionary();
+
+	// 1. Measure leading spaces
+	int lead_spaces = 0;
+	while (s[lead_spaces] == ' ') lead_spaces++;
+	const char* stripped = s + lead_spaces;
+
+	const DictEntry* matched = NULL;
+	const char* remaining = NULL;
+	bool has_match = find_dict_match(stripped, &matched, &remaining);
+
+	if (!has_match)
+	{
+		// Check for multibyte UTF-8 characters (>= 0x80)
+		const unsigned char* p = (const unsigned char*)stripped;
+		bool has_korean = false;
+		while (*p)
+		{
+			if (*p >= 0x80)
+			{
+				has_korean = true;
+				break;
+			}
+			p++;
+		}
+
+		// Fast path: pure ASCII and no dictionary match -> instant return of original pointer
+		if (!has_korean)
+		{
+			return s;
+		}
+	}
+
+	// 2. Circular static buffers
+	static char out_bufs[4][512];
+	static int out_buf_idx = 0;
+
+	char* out = out_bufs[out_buf_idx];
+	out_buf_idx = (out_buf_idx + 1) % 4;
+
+	char* dest = out;
+	char* dest_end = out + 511;
+
+	// Fill leading spaces
+	for (int i = 0; i < lead_spaces && dest < dest_end; i++)
+	{
+		*dest++ = ' ';
+	}
+
+	if (has_match)
+	{
+		// Copy pre-encoded Hangul slot bytes directly (0 decode, 0 lookup, 0 bitmap generation)
+		size_t ko_len = matched->premapped_len;
+		if (dest + ko_len >= dest_end) ko_len = dest_end - dest;
+		memcpy(dest, matched->premapped_ko, ko_len);
+		dest += ko_len;
+
+		// Process remaining suffix if present
+		if (remaining && *remaining)
+		{
+			dest = map_hangul_to_buffer(remaining, dest, dest_end);
+		}
+	}
+	else
+	{
+		dest = map_hangul_to_buffer(stripped, dest, dest_end);
+	}
+
+	*dest = '\0';
 	return out;
 }
+
+
+

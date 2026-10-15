@@ -601,7 +601,6 @@ static void print_line(unsigned char line, const char *hdr, const char *text, un
 
 void ScrollText(char n, const char *str, int off, int len, int max_len, unsigned char invert, int idx)
 {
-	str = translate_and_map(str);
 	// this function is called periodically when a string longer than the window is displayed.
 
 #define BLANKSPACE 10 // number of spaces between the end and start of repeated name
@@ -612,6 +611,7 @@ void ScrollText(char n, const char *str, int off, int len, int max_len, unsigned
 
 	if (str && str[0] && CheckTimer(scroll_timer[idx])) // scroll if long name and timer delay elapsed
 	{
+		str = translate_and_map(str);
 		hdr[0] = 0;
 		if (off)
 		{

@@ -9,6 +9,7 @@
 #include "osd.h"
 #include "profiling.h"
 #include "video.h"
+#include "support/msx/zmx_service.h"
 
 static cothread_t co_scheduler = nullptr;
 static cothread_t co_poll = nullptr;
@@ -33,6 +34,7 @@ static void scheduler_co_poll(void)
 			SPIKE_SCOPE("co_poll", 1000);
 			user_io_poll();
 			frame_timer();
+			if (is_msx()) zmx_service_poll();
 			input_poll(0);
 			video_poll();
 		}
@@ -48,6 +50,7 @@ static void scheduler_co_ui(void)
 		{
 			SPIKE_SCOPE("co_ui", 1000);
 			HandleUI();
+			if (is_msx()) zmx_service_poll();
 			OsdUpdate();
 		}
 

@@ -750,6 +750,27 @@ uint16_t fpga_spi_fast(uint16_t word)
 	return (uint16_t)fpga_gpi_read();
 }
 
+void fpga_spi_write16_fast(uint16_t word)
+{
+	uint32_t gpo = (fpga_gpo_read() & ~(0xFFFF | SSPI_STROBE)) | word;
+	fpga_gpo_writeN(gpo);
+	fpga_gpo_writeN(gpo | SSPI_STROBE);
+	fpga_gpo_write(gpo);
+}
+
+uint16_t fpga_spi_read16_fast()
+{
+	uint32_t gpo = (fpga_gpo_read() & ~(0xFFFF | SSPI_STROBE));
+	fpga_gpo_writeN(gpo | SSPI_STROBE);
+	fpga_gpo_write(gpo);
+	return (uint16_t)fpga_gpi_read();
+}
+
+void fpga_spi_barrier()
+{
+	(void)fpga_gpi_read();
+}
+
 void fpga_spi_fast_block_write(const uint16_t *buf, uint32_t length)
 {
 	uint32_t gpoH = (fpga_gpo_read() & ~(0xFFFF | SSPI_STROBE));
