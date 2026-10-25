@@ -26,6 +26,11 @@
 // Sun family support
 #include "support/sun/sun.h"
 #include "support/sun/sun_enet.h"
+// HP 9000 family support
+#include "support/hp9k/hp9k.h"
+#include "support/hp9k/hp9k_enet.h"
+#include "support/sgi/sgi.h"
+#include "support/sgi/sgi_enet.h"
 
 // Archie support
 #include "support/archie/archie.h"
@@ -88,3 +93,6 @@
 
 // FM Towns Marty support
 #include "support/marty/marty.h"
+
+// NEC PC-FX support
+#include "support/pcfx/pcfx.h"
