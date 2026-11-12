@@ -15,20 +15,71 @@
 
 // ZMXDrive C API symbols
 extern "C" {
+	typedef int (*RomTransferCallback)(const unsigned char *data, unsigned int size, int mapper_type, int slot);
 	void init(char path[]);
 	unsigned char msxread(int cmd, unsigned short addr);
 	void msxwrite(int cmd, unsigned short addr, unsigned char value);
 	void reset();
 	int zmx_mount_rom(const char *filepath);
 	void zmx_umount_rom();
+	void zmx_set_rom_transfer_callback(RomTransferCallback cb);
 }
 
 // SPI command IDs matching rtl/peripheral/zmx_bridge.sv
-#define CMD_ZMX_POLL 0x68
-#define CMD_ZMX_ADDR 0x69
-#define CMD_ZMX_RESP 0x6A
+#define CMD_ZMX_POLL        0x68
+#define CMD_ZMX_ADDR        0x69
+#define CMD_ZMX_RESP        0x6A
+#define CMD_ZMX_ROM_START   0x70
+#define CMD_ZMX_ROM_DATA    0x71
+#define CMD_ZMX_ROM_END     0x72
+#define CMD_ZMX_ROM_UNMOUNT 0x73
 
 static int zmx_active = 0;
+static int zmx_poll_session_open = 0;
+
+static int zmx_service_rom_transfer_cb(const unsigned char *data, unsigned int size, int mapper_type, int slot)
+{
+	if (!data || size == 0) return -1;
+
+	// If invoked from inside msxwrite/msxread during a CMD_ZMX_POLL SPI session,
+	// finish and close the open poll session first so byte_cnt resets to 0 on FPGA.
+	if (zmx_poll_session_open) {
+		fpga_spi_write16_fast(0);
+		fpga_spi_barrier();
+		DisableIO();
+		zmx_poll_session_open = 0;
+	}
+
+	printf("[ZMX] Transferring ROM to MSX_MiSTer hardware mapper (size=%u, mapper=%d, slot=0x%02X)...\n",
+	       size, mapper_type, slot & 0xFF);
+
+	EnableIO();
+	spi_uio_cmd_cont(CMD_ZMX_ROM_START);
+	spi_w(((mapper_type & 0x07) << 8) | (slot & 0xFF));
+	DisableIO();
+
+	EnableIO();
+	spi_uio_cmd_cont(CMD_ZMX_ROM_DATA);
+	for (unsigned int i = 0; i < size; i += 2) {
+		uint16_t word = data[i];
+		if (i + 1 < size) {
+			word |= ((uint16_t)data[i + 1]) << 8;
+		} else {
+			word |= 0xFF00;
+		}
+		spi_w(word);
+		for (volatile int d = 0; d < 80; d++) asm volatile("");
+	}
+	DisableIO();
+
+	EnableIO();
+	spi_uio_cmd_cont(CMD_ZMX_ROM_END);
+	spi_w(0);
+	DisableIO();
+
+	printf("[ZMX] Hardware ROM transfer complete (%u bytes).\n", size);
+	return 0;
+}
 
 void zmx_service_init(const char *rom_path)
 {
@@ -38,6 +89,7 @@ void zmx_service_init(const char *rom_path)
 		path[sizeof(path) - 1] = '\0';
 	}
 
+	zmx_set_rom_transfer_callback(zmx_service_rom_transfer_cb);
 	init(path);
 	zmx_active = 1;
 	printf("[ZMX] Service initialized with path: %s\n", path);
@@ -173,22 +225,30 @@ void zmx_service_poll()
 			// Read write data from FPGA
 			uint16_t wdata_word = fpga_spi_read16_fast();
 			wdata = wdata_word & 0xFF;
+			zmx_poll_session_open = 1;
 			msxwrite(cmd, addr, wdata);
 
-			// Acknowledge completion and clear pending -> releases CPU WAIT!
-			fpga_spi_write16_fast(0);
-			// Hardware barrier: flush write and ensure FPGA latches strobe before disabling IO
-			fpga_spi_barrier();
-			DisableIO();
+			if (zmx_poll_session_open) {
+				// Acknowledge completion and clear pending -> releases CPU WAIT!
+				fpga_spi_write16_fast(0);
+				// Hardware barrier: flush write and ensure FPGA latches strobe before disabling IO
+				fpga_spi_barrier();
+				DisableIO();
+				zmx_poll_session_open = 0;
+			}
 		} else {
 			// Memory Read (RD_SLTSL1, RD_SLTSL2) or IO Read (RD_IO)
+			zmx_poll_session_open = 1;
 			rdata = msxread(cmd, addr);
 
-			// Send rdata back to FPGA immediately -> latches data & releases CPU WAIT!
-			fpga_spi_write16_fast(rdata);
-			// Hardware barrier: flush write and ensure FPGA latches slt_rdata before disabling IO
-			fpga_spi_barrier();
-			DisableIO();
+			if (zmx_poll_session_open) {
+				// Send rdata back to FPGA immediately -> latches data & releases CPU WAIT!
+				fpga_spi_write16_fast(rdata);
+				// Hardware barrier: flush write and ensure FPGA latches slt_rdata before disabling IO
+				fpga_spi_barrier();
+				DisableIO();
+				zmx_poll_session_open = 0;
+			}
 		}
 
 		total_tx++;

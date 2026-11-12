@@ -2091,14 +2091,22 @@ static void uinp_send_key(uint16_t key, int press)
 		}
 
 		memset(&uinp_ev, 0, sizeof(uinp_ev));
-		gettimeofday(&uinp_ev.time, NULL);
+#ifndef input_event_sec
+#define input_event_sec time.tv_sec
+#define input_event_usec time.tv_usec
+#endif
+		struct timeval tv;
+		gettimeofday(&tv, NULL);
+		uinp_ev.input_event_sec = tv.tv_sec;
+		uinp_ev.input_event_usec = tv.tv_usec;
 		uinp_ev.type = EV_KEY;
 		uinp_ev.code = key;
 		uinp_ev.value = press;
 		write(uinp_fd, &uinp_ev, sizeof(uinp_ev));
 
 		static struct input_event ev;
-		ev.time = uinp_ev.time;
+		ev.input_event_sec = uinp_ev.input_event_sec;
+		ev.input_event_usec = uinp_ev.input_event_usec;
 		ev.type = EV_SYN;
 		ev.code = SYN_REPORT;
 		ev.value = 0;
