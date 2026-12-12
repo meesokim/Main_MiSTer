@@ -8,22 +8,31 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <time.h>
+#include <dlfcn.h>
 
 #include "zmx_service.h"
 #include "../../user_io.h"
 #include "../../fpga_io.h"
 
-// ZMXDrive C API symbols
-extern "C" {
-	typedef int (*RomTransferCallback)(const unsigned char *data, unsigned int size, int mapper_type, int slot);
-	void init(char path[]);
-	unsigned char msxread(int cmd, unsigned short addr);
-	void msxwrite(int cmd, unsigned short addr, unsigned char value);
-	void reset();
-	int zmx_mount_rom(const char *filepath);
-	void zmx_umount_rom();
-	void zmx_set_rom_transfer_callback(RomTransferCallback cb);
-}
+// ZMXDrive plugin C API types
+typedef int (*RomTransferCallback)(const unsigned char *data, unsigned int size, int mapper_type, int slot);
+typedef void (*zmx_init_fn)(char *path);
+typedef unsigned char (*zmx_msxread_fn)(int cmd, unsigned short addr);
+typedef void (*zmx_msxwrite_fn)(int cmd, unsigned short addr, unsigned char value);
+typedef void (*zmx_reset_fn)(void);
+typedef int (*zmx_mount_rom_fn)(const char *filepath);
+typedef void (*zmx_umount_rom_fn)(void);
+typedef void (*zmx_set_rom_transfer_callback_fn)(RomTransferCallback cb);
+
+static void *zmx_dl_handle = NULL;
+static int zmx_plugin_missing = 0;
+static zmx_init_fn p_zmx_init = NULL;
+static zmx_msxread_fn p_zmx_msxread = NULL;
+static zmx_msxwrite_fn p_zmx_msxwrite = NULL;
+static zmx_reset_fn p_zmx_reset = NULL;
+static zmx_mount_rom_fn p_zmx_mount_rom = NULL;
+static zmx_umount_rom_fn p_zmx_umount_rom = NULL;
+static zmx_set_rom_transfer_callback_fn p_zmx_set_rom_transfer_callback = NULL;
 
 // SPI command IDs matching rtl/peripheral/zmx_bridge.sv
 #define CMD_ZMX_POLL        0x68
@@ -81,16 +90,75 @@ static int zmx_service_rom_transfer_cb(const unsigned char *data, unsigned int s
 	return 0;
 }
 
+static int zmx_load_plugin()
+{
+	if (zmx_dl_handle) return 1;
+	if (zmx_plugin_missing) return 0;
+
+	static const char *search_paths[] = {
+		"/media/fat/zmxdrive.zxl",
+		"/media/fat/msx/zmxdrive.zxl",
+		"/media/fat/games/MSX/zmxdrive.zxl",
+		"./zmxdrive.zxl",
+		NULL
+	};
+
+	for (int i = 0; search_paths[i]; i++) {
+		if (access(search_paths[i], F_OK) != 0) continue;
+		void *h = dlopen(search_paths[i], RTLD_NOW | RTLD_LOCAL);
+		if (!h) {
+			printf("[ZMX] dlopen(%s) failed: %s\n", search_paths[i], dlerror());
+			continue;
+		}
+
+		p_zmx_init       = (zmx_init_fn)dlsym(h, "init");
+		p_zmx_msxread    = (zmx_msxread_fn)dlsym(h, "msxread");
+		p_zmx_msxwrite   = (zmx_msxwrite_fn)dlsym(h, "msxwrite");
+		p_zmx_reset      = (zmx_reset_fn)dlsym(h, "reset");
+		p_zmx_mount_rom  = (zmx_mount_rom_fn)dlsym(h, "zmx_mount_rom");
+		p_zmx_umount_rom = (zmx_umount_rom_fn)dlsym(h, "zmx_umount_rom");
+		p_zmx_set_rom_transfer_callback = (zmx_set_rom_transfer_callback_fn)dlsym(h, "zmx_set_rom_transfer_callback");
+
+		if (!p_zmx_init || !p_zmx_msxread || !p_zmx_msxwrite || !p_zmx_reset) {
+			printf("[ZMX] Missing required symbols in %s\n", search_paths[i]);
+			dlclose(h);
+			p_zmx_init = NULL;
+			p_zmx_msxread = NULL;
+			p_zmx_msxwrite = NULL;
+			p_zmx_reset = NULL;
+			p_zmx_mount_rom = NULL;
+			p_zmx_umount_rom = NULL;
+			p_zmx_set_rom_transfer_callback = NULL;
+			continue;
+		}
+
+		zmx_dl_handle = h;
+		printf("[ZMX] Loaded plugin: %s\n", search_paths[i]);
+		return 1;
+	}
+
+	printf("[ZMX] zmxdrive.zxl plugin not found in /media/fat/ or /media/fat/msx/\n");
+	zmx_plugin_missing = 1;
+	return 0;
+}
+
 void zmx_service_init(const char *rom_path)
 {
+	if (!zmx_load_plugin()) {
+		zmx_active = 0;
+		return;
+	}
+
 	char path[512] = ".";
 	if (rom_path && strlen(rom_path)) {
 		strncpy(path, rom_path, sizeof(path) - 1);
 		path[sizeof(path) - 1] = '\0';
 	}
 
-	zmx_set_rom_transfer_callback(zmx_service_rom_transfer_cb);
-	init(path);
+	if (p_zmx_set_rom_transfer_callback) {
+		p_zmx_set_rom_transfer_callback(zmx_service_rom_transfer_cb);
+	}
+	p_zmx_init(path);
 	zmx_active = 1;
 	printf("[ZMX] Service initialized with path: %s\n", path);
 }
@@ -178,6 +246,7 @@ void zmx_service_poll()
 
 	if (!zmx_active) {
 		zmx_service_init("/media/fat/games/MSX");
+		if (!zmx_active) return;
 	}
 
 	// High-performance adaptive spin-burst loop with direct fast SPI:
@@ -198,7 +267,7 @@ void zmx_service_poll()
 		uint8_t core_reset = (status >> 7) & 0x01;
 		if (core_reset) {
 			printf("[ZMX] Core RESET detected from FPGA, resetting zmxdrive\n");
-			reset();
+			if (p_zmx_reset) p_zmx_reset();
 		}
 
 		uint8_t pending = status & 0x01;
@@ -226,7 +295,7 @@ void zmx_service_poll()
 			uint16_t wdata_word = fpga_spi_read16_fast();
 			wdata = wdata_word & 0xFF;
 			zmx_poll_session_open = 1;
-			msxwrite(cmd, addr, wdata);
+			p_zmx_msxwrite(cmd, addr, wdata);
 
 			if (zmx_poll_session_open) {
 				// Acknowledge completion and clear pending -> releases CPU WAIT!
@@ -239,7 +308,7 @@ void zmx_service_poll()
 		} else {
 			// Memory Read (RD_SLTSL1, RD_SLTSL2) or IO Read (RD_IO)
 			zmx_poll_session_open = 1;
-			rdata = msxread(cmd, addr);
+			rdata = p_zmx_msxread(cmd, addr);
 
 			if (zmx_poll_session_open) {
 				// Send rdata back to FPGA immediately -> latches data & releases CPU WAIT!
@@ -281,14 +350,14 @@ void zmx_service_poll()
 void zmx_service_reset()
 {
 	printf("[ZMX] Reset requested: resetting zmxdrive mapper & slot state\n");
-	reset();
+	if (p_zmx_reset) p_zmx_reset();
 }
 
 void zmx_service_stop()
 {
 	if (zmx_active) {
 		zmx_active = 0;
-		reset();
+		if (p_zmx_reset) p_zmx_reset();
 		printf("[ZMX] Service stopped\n");
 	}
 }
@@ -297,14 +366,18 @@ int zmx_service_mount(const char *filepath)
 {
 	if (!filepath || !strlen(filepath)) return 0;
 
+	// Allow retrying plugin load when explicitly requested via mount
+	zmx_plugin_missing = 0;
+
 	// Ensure service is initialized
 	if (!zmx_active) {
 		char dir[512] = "/media/fat/games/MSX";
 		zmx_service_init(dir);
+		if (!zmx_active) return 0;
 	}
 
 	// Reset mapper and slot state before loading new ROM to prevent stale mapper state
-	reset();
+	if (p_zmx_reset) p_zmx_reset();
 
 	// Auto-enable ZMX Bridge to Slot 1 if disabled
 	uint32_t enabled = user_io_status_get("[19:18]");
@@ -320,7 +393,7 @@ int zmx_service_mount(const char *filepath)
 	unlink("/tmp/zmx_slot_boot.log");
 	total_slot_tx = 0;
 
-	int ret = zmx_mount_rom(filepath);
+	int ret = p_zmx_mount_rom ? p_zmx_mount_rom(filepath) : 0;
 	if (ret) {
 		snprintf(last_mounted_rom, sizeof(last_mounted_rom), "%s (Mounted OK)", filepath);
 		printf("[ZMX] Successfully mounted ROM to Slot 1: %s\n", filepath);
@@ -333,7 +406,12 @@ int zmx_service_mount(const char *filepath)
 
 void zmx_service_umount()
 {
-	zmx_umount_rom();
-	reset();
+	EnableIO();
+	spi_uio_cmd_cont(CMD_ZMX_ROM_UNMOUNT);
+	spi_w(0);
+	DisableIO();
+
+	if (p_zmx_umount_rom) p_zmx_umount_rom();
+	if (p_zmx_reset) p_zmx_reset();
 }
 
