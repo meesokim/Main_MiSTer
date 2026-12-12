@@ -142,10 +142,10 @@ static int zmx_load_plugin()
 	if (zmx_plugin_missing) return 0;
 
 	static const char *search_paths[] = {
-		"/media/fat/zmxdrive.zxl",
-		"/media/fat/msx/zmxdrive.zxl",
-		"/media/fat/games/MSX/zmxdrive.zxl",
-		"./zmxdrive.zxl",
+		"/media/fat/zmxdrive.zxm",
+		"/media/fat/msx/zmxdrive.zxm",
+		"/media/fat/games/MSX/zmxdrive.zxm",
+		"./zmxdrive.zxm",
 		NULL
 	};
 
@@ -184,7 +184,7 @@ static int zmx_load_plugin()
 		return 1;
 	}
 
-	printf("[ZMX] zmxdrive.zxl plugin not found in /media/fat/ or /media/fat/msx/\n");
+	printf("[ZMX] zmxdrive.zxm plugin not found in /media/fat/ or /media/fat/msx/\n");
 	zmx_plugin_missing = 1;
 	return 0;
 }
