@@ -9,6 +9,7 @@
 #include <unistd.h>
 #include <time.h>
 #include <dlfcn.h>
+#include <sys/stat.h>
 
 #include "zmx_service.h"
 #include "../../user_io.h"
@@ -189,6 +190,44 @@ static int zmx_load_plugin()
 	return 0;
 }
 
+static int zmx_dir_exists(const char *path)
+{
+	struct stat st;
+	return (stat(path, &st) == 0 && S_ISDIR(st.st_mode));
+}
+
+static void zmx_resolve_rom_path(const char *fallback_path, char *out, size_t out_size)
+{
+	static const char *subdirs[] = { "games/MSX", "MSX", "roms", NULL };
+	char candidate[512];
+
+	// 1. Prioritize USB storage (/media/usb0 .. /media/usb5)
+	for (int u = 0; u < 6; u++) {
+		for (int d = 0; subdirs[d]; d++) {
+			snprintf(candidate, sizeof(candidate), "/media/usb%d/%s", u, subdirs[d]);
+			if (zmx_dir_exists(candidate)) {
+				snprintf(out, out_size, "%s", candidate);
+				return;
+			}
+		}
+	}
+
+	// 2. Fallback to SD card (/media/fat/...)
+	for (int d = 0; subdirs[d]; d++) {
+		snprintf(candidate, sizeof(candidate), "/media/fat/%s", subdirs[d]);
+		if (zmx_dir_exists(candidate)) {
+			snprintf(out, out_size, "%s", candidate);
+			return;
+		}
+	}
+
+	if (fallback_path && strlen(fallback_path)) {
+		snprintf(out, out_size, "%s", fallback_path);
+	} else {
+		snprintf(out, out_size, ".");
+	}
+}
+
 void zmx_service_init(const char *rom_path)
 {
 	if (!zmx_load_plugin()) {
@@ -197,10 +236,7 @@ void zmx_service_init(const char *rom_path)
 	}
 
 	char path[512] = ".";
-	if (rom_path && strlen(rom_path)) {
-		strncpy(path, rom_path, sizeof(path) - 1);
-		path[sizeof(path) - 1] = '\0';
-	}
+	zmx_resolve_rom_path(rom_path, path, sizeof(path));
 
 	if (p_zmx_set_rom_transfer_callback) {
 		p_zmx_set_rom_transfer_callback(zmx_service_rom_transfer_cb);
