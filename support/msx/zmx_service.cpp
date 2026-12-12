@@ -38,10 +38,10 @@ static zmx_set_rom_transfer_callback_fn p_zmx_set_rom_transfer_callback = NULL;
 #define CMD_ZMX_POLL        0x68
 #define CMD_ZMX_ADDR        0x69
 #define CMD_ZMX_RESP        0x6A
-#define CMD_ZMX_ROM_START   0x70
-#define CMD_ZMX_ROM_DATA    0x71
-#define CMD_ZMX_ROM_END     0x72
-#define CMD_ZMX_ROM_UNMOUNT 0x73
+#define CMD_ZMX_ROM_START   0x78
+#define CMD_ZMX_ROM_DATA    0x79
+#define CMD_ZMX_ROM_END     0x7A
+#define CMD_ZMX_ROM_UNMOUNT 0x7B
 
 static int zmx_active = 0;
 static int zmx_poll_session_open = 0;
