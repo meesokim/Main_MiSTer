@@ -1179,6 +1179,7 @@ int arcade_send_rom(const char *xml)
 	arcade_sw_load();
 	switches.dip_saved = switches.dip_cur;
 	arcade_sw_send();
+	ProgressMessage(0, 0, 0, 0);
 	return 0;
 }
 
@@ -1327,6 +1328,17 @@ int xml_load(const char *xml)
 }
 
 static mgl_struct mgl = {};
+static int mgl_from_mra = 0;
+
+static void mgl_games_path(char *path, size_t len)
+{
+	char dir[1024], rest[1024] = {};
+	snprintf(dir, sizeof(dir), "%s", path + strspn(path, "/"));
+	char *p = strchr(dir, '/');
+	if (p) { strcpy(rest, p); *p = 0; }
+	prefixGameDir(dir, sizeof(dir));
+	snprintf(path, len, "%s%s", getFullPath(dir), rest);
+}
 
 static int scan_mgl(XMLEvent evt, const XMLNode* node, SXML_CHAR* text, const int n, SAX_Data* sd)
 {
@@ -1336,12 +1348,12 @@ static int scan_mgl(XMLEvent evt, const XMLNode* node, SXML_CHAR* text, const in
 	switch (evt)
 	{
 	case XML_EVENT_START_DOC:
-		inside_mgl = 0;
+		inside_mgl = mgl_from_mra;
 		break;
 
 	case XML_EVENT_START_NODE:
 		if (!strcasecmp(node->tag, "mistergamedescription")) inside_mgl = 1;
-		else if (inside_mgl && !strcasecmp(node->tag, "option"))
+		else if (inside_mgl && !mgl_from_mra && !strcasecmp(node->tag, "option"))
 		{
 			if (mgl.opt_count < MGL_MAX_OPTIONS)
 			{
@@ -1364,6 +1376,7 @@ static int scan_mgl(XMLEvent evt, const XMLNode* node, SXML_CHAR* text, const in
 			if (!strcasecmp(node->tag, "file"))
 			{
 				mgl.item[mgl.count].action = MGL_ACTION_LOAD;
+				int root = 0;
 
 				for (int i = 0; i < node->n_attributes; i++)
 				{
@@ -1395,11 +1408,18 @@ static int scan_mgl(XMLEvent evt, const XMLNode* node, SXML_CHAR* text, const in
 						snprintf(mgl.item[mgl.count].path, sizeof(mgl.item[mgl.count].path), "%s", node->attributes[i].value);
 						mgl.item[mgl.count].valid |= 0x8;
 					}
+					else if (!strcasecmp(node->attributes[i].name, "root"))
+					{
+						root = strcasecmp(node->attributes[i].value, "games") ? -1 : 1;
+					}
 				}
+
+				if (root < 0) mgl.item[mgl.count].valid &= ~0x8;
+				else if (root) mgl_games_path(mgl.item[mgl.count].path, sizeof(mgl.item[mgl.count].path));
 
 				printf("  action=load\n  delay=%d\n  type=%c\n  index=%d\n  path=%s\n  valid=%X\n\n", mgl.item[mgl.count].delay, mgl.item[mgl.count].type, mgl.item[mgl.count].index, mgl.item[mgl.count].path, mgl.item[mgl.count].valid);
 
-				if (mgl.item[mgl.count].valid == 0xF)
+				if (mgl.item[mgl.count].valid == 0xF && (!mgl_from_mra || mgl.item[mgl.count].type == 'S'))
 				{
 					mgl.item[mgl.count].valid = 1;
 					mgl.count++;
@@ -1409,7 +1429,7 @@ static int scan_mgl(XMLEvent evt, const XMLNode* node, SXML_CHAR* text, const in
 					mgl.item[mgl.count].valid = 0;
 				}
 			}
-			else if (!strcasecmp(node->tag, "reset"))
+			else if (!mgl_from_mra && !strcasecmp(node->tag, "reset"))
 			{
 				mgl.item[mgl.count].action = MGL_ACTION_RESET;
 
@@ -1452,6 +1472,10 @@ static int scan_mgl(XMLEvent evt, const XMLNode* node, SXML_CHAR* text, const in
 mgl_struct* mgl_parse(const char *xml)
 {
 	memset(&mgl, 0, sizeof(mgl));
+	// "no submenu yet" is -1 (menu.cpp tests submenu < 0); a zeroed item would act on menu entry 0
+	for (unsigned i = 0; i < sizeof(mgl.item) / sizeof(mgl.item[0]); i++) mgl.item[i].submenu = -1;
+	mgl_from_mra = (isXmlName(xml) == 1);
+	mgl.from_mra = mgl_from_mra;
 
 	printf("MGL %s\n", xml);
 

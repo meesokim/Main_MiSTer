@@ -68,6 +68,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "profiling.h"
 #include "str_util.h"
 #include "autofire.h"
+#include "joymap_pad.h"
+
+static void progress_boxes(char *out, int boxes, int value, int max);
 
 /*menu states*/
 enum MENU
@@ -82,6 +85,8 @@ enum MENU
 	MENU_COMMON2,
 	MENU_MISC1,
 	MENU_MISC2,
+	MENU_INI_LIST1,
+	MENU_INI_LIST2,
 
 	MENU_SELECT_INI1,
 	MENU_SELECT_INI2,
@@ -112,6 +117,19 @@ enum MENU
 	MENU_JOYDIGMAP4,
 	MENU_JOYRESET,
 	MENU_JOYRESET1,
+	MENU_JOYRESET2,
+	MENU_JOYSAVE,
+	MENU_JOYSAVE1,
+	MENU_JOYSAVE2,
+	MENU_JOYSAVE3,
+	MENU_JOYKEEP,
+	MENU_JOYKEEP1,
+	MENU_JOYKEEP2,
+	MENU_JOYPICK,
+	MENU_JOYPICK1,
+	MENU_JOYPICK2,
+	MENU_JOYPICK3,
+	MENU_JOYPICK4,
 	MENU_JOYKBDMAP,
 	MENU_JOYKBDMAP1,
 	MENU_KBDMAP,
@@ -143,6 +161,8 @@ enum MENU
 	MENU_UART2,
 	MENU_UART3,
 	MENU_UART4,
+	MENU_MT32PI_CTRL1,
+	MENU_MT32PI_CTRL2,
 	MENU_BAUD1,
 	MENU_BAUD2,
 
@@ -163,6 +183,8 @@ enum MENU
 	MENU_GENERIC_MAIN3,
 	MENU_GENERIC_FILE_SELECTED,
 	MENU_GENERIC_IMAGE_SELECTED,
+	MENU_D88_DISK1,
+	MENU_D88_DISK2,
 	MENU_CORES1,
 	MENU_CORES2,
 	MENU_SAVE_CHECK,
@@ -237,6 +259,11 @@ enum MENU
 };
 
 static uint32_t menustate = MENU_NONE1;
+
+static uint8_t mt32pi_rom = 0;
+static uint8_t mt32pi_soundfont = 0;
+static uint8_t mt32pi_reversed_stereo = 0;
+
 static uint32_t parentstate;
 static uint32_t menusub = 0;
 static uint32_t menusub_last = 0; //for when we allocate it dynamically and need to know last row
@@ -247,6 +274,29 @@ static uint32_t load_addr = 0;
 static int32_t  bt_timer = 0;
 static bool     bt_present = false;
 static bool     bt_pairing = false;
+static uint8_t joymap_confirm_armed = 0;
+static uint8_t joymap_saved = 0;
+static unsigned long joymap_status_timer = 0;
+static uint32_t joymap_saved_controls = 0;
+static unsigned long joymap_blink_timer = 0;
+static uint8_t joymap_blink_on = 0;
+static char joymap_pick_name[64];
+static char joymap_pick_id[48];
+static uint8_t joymap_pick_saved = 0;
+static uint8_t joymap_saved_map = 0;
+
+enum
+{
+	MENU_SYSTEM_SUB_STORAGE = 0,
+	MENU_SYSTEM_SUB_KBDMAP,
+	MENU_SYSTEM_SUB_JOYPAD_MAP,
+	MENU_SYSTEM_SUB_MOUSE_MAP,
+	MENU_SYSTEM_SUB_JOYPAD_RESET,
+	MENU_SYSTEM_SUB_SCRIPTS,
+	MENU_SYSTEM_SUB_HELP,
+	MENU_SYSTEM_SUB_REBOOT,
+	MENU_SYSTEM_SUB_EXIT
+};
 
 static bool osd_unlocked = 1;
 static char osd_code_entry[32];
@@ -264,10 +314,11 @@ const char *config_autofire_msg[] = { "        AUTOFIRE OFF", "        AUTOFIRE 
 const char *config_joystick_mode[] = { "Digital", "Analog", "CD32", "Analog" };
 const char *config_button_turbo_msg[] = { "OFF", "FAST", "MEDIUM", "SLOW" };
 const char *config_button_turbo_choice_msg[] = { "A only", "B only", "A & B" };
-const char *joy_button_map[] = { "RIGHT", "LEFT", "DOWN", "UP", "BUTTON A", "BUTTON B", "BUTTON X", "BUTTON Y", "BUTTON L", "BUTTON R", "SELECT", "START", "KBD TOGGLE", "MENU", "    Stick 1: Tilt RIGHT", "    Stick 1: Tilt DOWN", "   Mouse emu X: Tilt RIGHT", "   Mouse emu Y: Tilt DOWN" };
-const char *joy_ana_map[] = { "    DPAD test: Press RIGHT", "    DPAD test: Press DOWN", "   Stick 1 Test: Tilt RIGHT", "   Stick 1 Test: Tilt DOWN", "   Stick 2 Test: Tilt RIGHT", "   Stick 2 Test: Tilt DOWN" };
+const char *joy_button_map[] = { "RIGHT", "LEFT", "DOWN", "UP", "A", "B", "X", "Y", "L", "R", "SELECT", "START", "KBD TOGGLE", "Menu" };
+const char *joy_ana_map[] = { "DPAD test: Press RIGHT", "DPAD test: Press DOWN", "Stick 1: Analog RIGHT", "Stick 1: Analog DOWN", "Stick 2: Analog RIGHT", "Stick 2: Analog DOWN" };
 const char *config_stereo_msg[] = { "0%", "25%", "50%", "100%" };
 const char *config_dsnd_msg[] = { "Off", "Quiet", "Normal", "Loud" };
+const char *config_cdspeed_msg[] = { "Original", "2x", "4x", "Max Speed" };
 const char *config_uart_msg[] = { "      None", "       PPP", "   Console", "      MIDI", "     Modem", "UDP", "SNI"};
 const char *config_midilink_mode[] = {"Local", "Local", "  USB", "  UDP", "-----", "-----", "  USB" };
 const char *config_afilter_msg[] = { "Internal","Custom" };
@@ -276,6 +327,8 @@ const char *config_scale[] = { "Normal", "V-Integer", "HV-Integer-", "HV-Integer
 
 #define DPAD_NAMES 4
 #define DPAD_BUTTON_NAMES 12  //DPAD_NAMES + 6 buttons + start/select
+#define SYS_MAP_KEYBOARD_BUTTON_COUNT (SYS_MAP_POS_OSD - DPAD_NAMES + 1)
+#define SYS_MAP_GAMEPAD_BUTTON_COUNT  (SYS_MAP_POS_OSD - DPAD_NAMES + 3)
 
 #define script_line_length 1024
 #define script_lines 50
@@ -303,7 +356,7 @@ static const char *helptexts[] =
 	"                                Welcome to MiSTer! Use the cursor keys to navigate the menus. Use space bar or enter to select an item. Press Esc or F12 to exit the menus. Joystick emulation on the numeric keypad can be toggled with the numlock or scrlock key, while pressing Ctrl-Alt-0 (numeric keypad) toggles autofire mode.",
 	"                                Minimig can emulate an A600/A1200 IDE harddisk interface. The emulation can make use of Minimig-style hardfiles (complete disk images) or UAE-style hardfiles (filesystem images with no partition table).",
 	"                                Minimig's processor core can emulate a 68000 (cycle accuracy as A500/A600), a 68EC020 at A1200 speed, or a 68EC030 or 68030 with MMU at 40MHz or 50MHz, as fast as a real card, or Fast, all with transparent cache. The 68030 has no FPU, and needs a core that offers it.",
-	"                                Minimig can make use of up to 2 megabytes of Chip RAM, up to 1.5 megabytes of Slow RAM (A500 Trapdoor RAM), and up to 384 megabytes of Fast RAM (8MB max for 68000 mode). To use the HRTmon feature you will need a file on the SD card named hrtmon.rom.",
+	"                                Minimig can make use of up to 2 megabytes of Chip RAM, up to 1.5 megabytes of Slow RAM (A500 Trapdoor RAM), and up to 384 megabytes of Fast RAM (8MB max for 68000 mode). To use the HRTmon feature you will need a file on the SD card named hrtmon.rom; for the Action Replay, AR5.ROM (the DeMoN v2 build).",
 	"                                Backspace key (or B-hold + A on gamepad) to unmount",
 	"                                Backspace key (or B-hold + A on gamepad) to clear stored option. You have to reload the core to be able to use default value.",
 };
@@ -530,6 +583,64 @@ static uint8_t GetASCIIKey(uint32_t keycode)
 
 static bool ignore_osd_release = false;
 static int select_ini = 0;
+static int ini_keep_sub = 0;
+static int ini_list[CFG_ALT_MAX + 1];
+static int ini_list_num = 0;
+static int ini_list_sel = 0;
+static int ini_list_first = 0;
+
+static const char *ini_display_name(int alt)
+{
+	if (!alt) return "Main";
+	const char *name = cfg_get_short_name(alt);
+	return (name[0] == '_') ? name + 1 : name;
+}
+
+static void ini_list_init()
+{
+	int act = altcfg();
+	ini_list_num = 0;
+	ini_list_sel = 0;
+	for (int i = 0; i < cfg_get_count(); i++)
+	{
+		if (!cfg_get_name(i)[0]) continue;
+		if (i == act) ini_list_sel = ini_list_num;
+		ini_list[ini_list_num++] = i;
+	}
+
+	ini_list_first = ini_list_sel - OsdGetSize() + 1;
+	if (ini_list_first < 0) ini_list_first = 0;
+}
+
+static void ini_list_move(int step)
+{
+	int size = OsdGetSize();
+	ini_list_sel += step;
+	if (ini_list_sel < 0) ini_list_sel = (step == -1) ? ini_list_num - 1 : 0;
+	if (ini_list_sel >= ini_list_num) ini_list_sel = (step == 1) ? 0 : ini_list_num - 1;
+	if (ini_list_sel < ini_list_first) ini_list_first = ini_list_sel;
+	if (ini_list_sel > ini_list_first + size - 1) ini_list_first = ini_list_sel - size + 1;
+}
+
+static void ini_list_print()
+{
+	static char s[64];
+	int size = OsdGetSize();
+	for (int i = 0; i < size; i++)
+	{
+		int k = ini_list_first + i;
+		char leftchar = 0;
+		if (k < ini_list_num)
+		{
+			snprintf(s, 30, " %s", ini_display_name(ini_list[k]));
+			if (!i && k) leftchar = 17;
+			if (i == size - 1 && k < ini_list_num - 1) leftchar = 16;
+		}
+		else s[0] = 0;
+
+		OsdWriteOffset(i, s, k == ini_list_sel, 0, 0, leftchar);
+	}
+}
 
 void SelectINI()
 {
@@ -614,7 +725,7 @@ static uint32_t menu_key_get(void)
 		else if (CheckTimer(repeat))
 		{
 			repeat = GetTimer(REPEATRATE);
-			if (GetASCIIKey(c1) || menustate == MENU_FILE_SELECT2 || ((menustate == MENU_COMMON2) && (menusub == 17)) || ((menustate == MENU_SYSTEM2) && (menusub == 5)))
+			if (GetASCIIKey(c1) || menustate == MENU_FILE_SELECT2 || ((menustate == MENU_COMMON2) && (menusub == 17)) || ((menustate == MENU_SYSTEM2) && (menusub == MENU_SYSTEM_SUB_REBOOT)))
 			{
 				c = c1;
 				hold_cnt++;
@@ -657,11 +768,16 @@ static uint32_t menu_key_get(void)
 				longpress_consumed = 1;
 				if (is_menu())
 				{
-					if (menustate == MENU_SYSTEM2 || menustate == MENU_FILE_SELECT2) menustate = MENU_JOYSYSMAP;
+					if (menustate == MENU_SYSTEM2 || menustate == MENU_FILE_SELECT2)
+					{
+						set_menu_mouse_map(0);
+						menustate = MENU_JOYSYSMAP;
+					}
 				}
 				else if (get_map_vid() || get_map_pid())
 				{
 					menustate = MENU_JOYRESET;
+					menusub = 0;
 				}
 			}
 
@@ -671,7 +787,7 @@ static uint32_t menu_key_get(void)
 				{
 					c = KEY_ESC | UPSTROKE;
 				}
-				else if (get_map_vid() || get_map_pid())
+				else if (get_map_active())
 				{
 					send_map_cmd(KEY_ALTERASE);
 				}
@@ -1114,6 +1230,57 @@ static void *close_pipe_async(void *arg)
 	return NULL;
 }
 
+static bool mra_pending_target(const char *p)
+{
+	mgl_struct *mgl = mgl_get();
+	if (mgl->done || !mgl->from_mra || p[0] != 'S') return false;
+
+	int idx = 1;
+	if (p[idx] == 'S') idx++;
+	if (p[idx] == 'C') idx++;
+
+	int num = (p[idx] >= '0' && p[idx] <= '9') ? p[idx] - '0' : 0;
+	return num == mgl->item[mgl->current].index;
+}
+
+static int is_map_nav_hold_feedback(const char *feedback)
+{
+	return feedback && (!strcmp(feedback, "Skip/Unmap") || !strcmp(feedback, "Previous") || !strcmp(feedback, "Cancel") ||
+		!strcmp(feedback, "Finish"));
+}
+
+static char joymap_rows[16][64];
+static uint16_t joymap_rows_valid = 0;
+
+static void joymap_write_row(unsigned char n, const char *s = "")
+{
+	if ((joymap_rows_valid & (1 << n)) && !strcmp(joymap_rows[n], s)) return;
+	snprintf(joymap_rows[n], sizeof(joymap_rows[n]), "%s", s);
+	joymap_rows_valid |= 1 << n;
+	OsdWrite(n, s, 0, 0);
+}
+
+static char joymap_name[64];
+
+static void joymap_scroll_name()
+{
+	if (strlen(joymap_name) > 29) ScrollText(0, joymap_name, 0, 0, 0, 0);
+}
+
+#define JOYMAP_PAD_ROW 4
+
+static void joymap_draw_pad(uint32_t flash)
+{
+	joymap_pad_draw(JOYMAP_PAD_PSX, JOYMAP_PAD_ROW, flash);
+	joymap_rows_valid &= ~(0xFF << JOYMAP_PAD_ROW);
+}
+
+static void joymap_system_return(int system_sub, int core_sub)
+{
+	menustate = is_menu() ? MENU_SYSTEM1 : MENU_COMMON1;
+	menusub = is_menu() ? system_sub : core_sub;
+}
+
 void HandleUI(void)
 {
 	PROFILE_FUNCTION();
@@ -1154,18 +1321,27 @@ void HandleUI(void)
 		return;
 	}
 
+	const int map_invalidated = get_map_invalidated();
+	if (map_invalidated == 1 || (map_invalidated && (menustate == MENU_JOYDIGMAP3 || menustate == MENU_JOYDIGMAP4 ||
+		(menustate >= MENU_ADVANCED_MAP_LIST1 && menustate <= MENU_ADVANCED_MAP_KEYCAPTURE1))))
+	{
+		const int reset_picker = menustate >= MENU_JOYPICK && menustate <= MENU_JOYPICK4;
+		joymap_system_return(reset_picker ? MENU_SYSTEM_SUB_JOYPAD_RESET : MENU_SYSTEM_SUB_JOYPAD_MAP,
+			reset_picker ? 5 : 2);
+		return;
+	}
+
 	static char opensave;
 	static char ioctl_index;
 	char *p;
 	static char s[256];
-	unsigned char m = 0, up, down, select, menu, back, right, left, plus, minus, recent;
+	unsigned char m = 0, up, down, select, menu, back, right, left, plus, minus, recent, finish, hold_finish;
 	char enable;
 	static int reboot_req = 0;
 	static uint32_t helptext_timer;
 	static int helptext_idx = 0;
 	static int helptext_idx_old = 0;
 	static char helpstate = 0;
-	static char flag;
 	static int cr = 0;
 	static uint32_t cheatsub = 0;
 	static uint8_t card_cid[32];
@@ -1183,6 +1359,7 @@ void HandleUI(void)
 	static char title[32] = {};
 	static uint32_t saved_menustate = 0;
 	static char addon[1024];
+	static int d88_image, d88_page, d88_back, d88_n;
 	static int store_name;
 	static int vfilter_type;
 	static int old_volume = 0;
@@ -1286,11 +1463,15 @@ void HandleUI(void)
 		// get user control codes
 		c = menu_key_get();
 	}
+	int map_hold_action = poll_map_hold_action();
+	if (map_hold_action) c = 0;
 
 	// decode and set events
 	menu = false;
 	back = false;
 	select = false;
+	finish = false;
+	hold_finish = false;
 	up = false;
 	down = false;
 	left = false;
@@ -1298,6 +1479,23 @@ void HandleUI(void)
 	plus = false;
 	minus = false;
 	recent = false;
+
+	switch (map_hold_action)
+	{
+	case 1:
+		send_map_cmd(KEY_ALTERASE);
+		break;
+	case 2:
+		back = true;
+		break;
+	case 4:
+		menu = true;
+		break;
+	case 8:
+		if (is_menu()) hold_finish = true;
+		else finish = true;
+		break;
+	}
 
 	if (c && cfg.bootcore[0] != '\0') cfg.bootcore[0] = '\0';
 
@@ -1368,6 +1566,9 @@ void HandleUI(void)
 	//prevent OSD control while script is executing on framebuffer
 	if ((!video_fb_state() || video_chvt(0) != 2) && !select_ini)
 	{
+		if (c == KEY_ENTER || c == KEY_KPENTER) finish = true;
+		if (get_map_paused() && (c == KEY_F7 || c == KEY_F9 || c == KEY_F10 || c == KEY_F11)) c = 0;
+
 		switch (c)
 		{
 		case KEY_F12:
@@ -1440,7 +1641,7 @@ void HandleUI(void)
 			else menu = true;
 			break;
 		case KEY_BACKSPACE | UPSTROKE:
-			if (saved_menustate || !osd_unlocked) back = true;
+			if (saved_menustate || !osd_unlocked || get_map_active()) back = true;
 			break;
 		case KEY_ENTER:
 		case KEY_SPACE:
@@ -1660,7 +1861,7 @@ void HandleUI(void)
 				}
 				else if (is_menu())
 				{
-					menusub = 6;
+					menusub = MENU_SYSTEM_SUB_EXIT;
 					SelectFile("", 0, SCANO_CORES, MENU_CORE_FILE_SELECTED1, MENU_SYSTEM1);
 				}
 				else if (is_minimig())
@@ -1930,6 +2131,64 @@ void HandleUI(void)
 		}
 		break;
 
+	case MENU_D88_DISK1:
+		{
+			int n = d88_n;
+			int rows = OsdGetSize() - 1;
+			if (rows > 63) rows = 63;
+			int pages = (n + rows - 1) / rows;
+			if (pages > 1) sprintf(s, "Disk %d/%d", d88_page + 1, pages);
+			else strcpy(s, "Disk");
+			OsdSetTitle(s, 0);
+			helptext_idx = 0;
+			menustate = MENU_D88_DISK2;
+			parentstate = MENU_D88_DISK1;
+
+			menumask = 0;
+			int k = 0;
+			for (; k < rows && d88_page * rows + k < n; k++)
+			{
+				snprintf(s, sizeof(s), " %s", pc88_disk_name(d88_page * rows + k + 1));
+				OsdWrite(k, s, (int)menusub == k);
+				menumask |= (uint64_t)1 << k;
+			}
+			while (k < rows) OsdWrite(k++);
+			menumask |= (uint64_t)1 << rows;
+			OsdWrite(rows, STD_EXIT, (int)menusub == rows);
+		}
+		break;
+
+	case MENU_D88_DISK2:
+		{
+			int n = d88_n;
+			int rows = OsdGetSize() - 1;
+			if (rows > 63) rows = 63;
+			int pages = (n + rows - 1) / rows;
+			if (menu)
+			{
+				menusub = d88_back;
+				menustate = MENU_GENERIC_MAIN1;
+			}
+			else if ((left || right) && pages > 1)
+			{
+				d88_page = (d88_page + (right ? 1 : pages - 1)) % pages;
+				menusub = 0;
+				menustate = MENU_D88_DISK1;
+			}
+			else if (select)
+			{
+				int image = d88_page * rows + (int)menusub + 1;
+				menustate = MENU_GENERIC_MAIN1;
+				if ((int)menusub < rows && image <= n)
+				{
+					d88_image = image;
+					menustate = MENU_GENERIC_IMAGE_SELECTED;
+				}
+				menusub = d88_back;
+			}
+		}
+		break;
+
 	case MENU_GENERIC_MAIN1:
 	case MENU_CORES1:
 		parentstate = menustate;
@@ -2005,7 +2264,7 @@ void HandleUI(void)
 							if (p[2] != ',')
 							{
 								if (page && page == n) inpage = 1;
-								if (!page && n && !flat) inpage = 0;
+								if (!page && n && !flat && mgl->done) inpage = 0;
 								p += 2;
 
 								if (flat && !page && p[0] == '-') inpage = 0;
@@ -2020,7 +2279,7 @@ void HandleUI(void)
 
 					last_space = 0;
 
-					if (!h && inpage)
+					if ((!h || mra_pending_target(p)) && inpage)
 					{
 						if (p[0] == 'P')
 						{
@@ -2102,7 +2361,7 @@ void HandleUI(void)
 							else if ((p[0] == 'S') && get_image_name(num))
 							{
 								strcpy(s, "\x16");
-								strncat(s, get_image_name(num), sizeof(s) - strlen(s) - 1);
+								strncat(s, pc88_slot_label(num, get_image_name(num)), sizeof(s) - strlen(s) - 1);
 							}
 							else
 							{
@@ -2412,12 +2671,12 @@ void HandleUI(void)
 						if (p[2] != ',')
 						{
 							if (page && page == n) inpage = 1;
-							if (!page && n && !flat) inpage = 0;
+							if (!page && n && !flat && mgl->done) inpage = 0;
 							p += 2;
 						}
 					}
 
-					if (!inpage || h || p[0] < 'A') continue;
+					if (!inpage || (h && !mra_pending_target(p)) || p[0] < 'A') continue;
 
 					// supplement files
 					if (p[0] == 'f')
@@ -2619,12 +2878,6 @@ void HandleUI(void)
 								}
 								else
 								{
-									if (!bit && is_uneon())
-									{
-										x86_ide_set();
-										menustate = MENU_NONE1;
-									}
-
 									if (is_megacd())
 									{
 										if (!bit) mcd_set_image(0, "");
@@ -2643,6 +2896,7 @@ void HandleUI(void)
 									if (is_atari5200() && !bit) atari5200_reset();
 									if (is_3do() && !bit) p3do_reset();
 									if (is_pcfx() && !ex && bit == PCFX_BIT_NEW_CARD) pcfx_new_card();
+									if (is_videobrain() && !ex && (bit == VIDEOBRAIN_BIT_NEW_TAPE || bit == VIDEOBRAIN_BIT_NEW_PRINTER)) videobrain_new_image(bit);
 									if (is_pcfx() && !ex && bit == PCFX_BIT_EJECT_CARD) pcfx_eject_card();
 
 									user_io_status_set(opt, 1, ex);
@@ -2720,6 +2974,8 @@ void HandleUI(void)
 
 				if (fs_Options & SCANO_NEOGEO)
 				{
+					// Store the filename after the set.
+					if (!store_name) user_io_store_filename(selPath);
 					neocd_set_en(0);
 					neogeo_romset_tx(selPath, 0);
 				}
@@ -2821,6 +3077,18 @@ void HandleUI(void)
 				}
 			}
 
+			// A D88 with several disks: pick one before anything is stored or mounted.
+			if (!d88_image && mgl->done && !(addon[0] == 'f' && addon[1] != '1') && (d88_n = pc88_disk_count(ioctl_index, selPath)))
+			{
+				d88_back = menusub;
+				d88_page = 0;
+				menusub = 0;
+				menustate = MENU_D88_DISK1;
+				break;
+			}
+			int image = d88_image;
+			d88_image = 0;
+
 			if (store_name)
 			{
 				char str[64];
@@ -2835,10 +3103,13 @@ void HandleUI(void)
 			memcpy(Selected_S[(int)ioctl_index], selPath, sizeof(Selected_S[(int)ioctl_index]));
 			if (mgl->done) recent_update(SelectedDir, Selected_S[(int)ioctl_index], SelectedLabel, ioctl_index + 500);
 
+			// The last image mounted names screenshots, except for saves files or SC/FC slots.
+			if (selPath[0] && !store_name && !(fs_Options & SCANO_SAVES)) user_io_store_filename(selPath);
+
 			char idx = user_io_ext_idx(selPath, fs_pFileExt) << 6 | ioctl_index;
 			if (addon[0] == 'f' && addon[1] != '1') process_addon(addon, idx);
 
-			else if (is_x86() || is_pcxt() || is_pcat286() || (is_uneon() && idx >= 2))
+			else if (is_x86() || is_pcxt() || is_pcat286())
 			{
 				x86_set_image(ioctl_index, selPath);
 			}
@@ -2896,7 +3167,7 @@ void HandleUI(void)
 			else
 			{
 				user_io_set_index(user_io_ext_idx(selPath, fs_pFileExt) << 6 | (menusub + 1));
-				user_io_file_mount(selPath, ioctl_index);
+				user_io_file_mount(selPath, ioctl_index, 0, 0, image);
 			}
 
 			if (addon[0] == 'f' && addon[1] == '1') process_addon(addon, idx);
@@ -2920,7 +3191,7 @@ void HandleUI(void)
 			while(1)
 			{
 				n = 0;
-				menumask = 0x7805d;
+				menumask = 0x780bd;
 
 				if (!menusub) firstmenu = 0;
 				adjvisible = 0;
@@ -2941,10 +3212,12 @@ void HandleUI(void)
 				MenuWrite(n++, s, menusub == 2, 0);
 				MenuWrite(n++, " Button/Key remap          \x16", menusub == 3, 0);
 				MenuWrite(n++, " Reset player assignment", menusub == 4, 0);
+				snprintf(s, 29, " Reset %s buttons", is_menu() ? "System" : user_io_get_core_name());
+				MenuWrite(n++, s, menusub == 5, 0);
 
 				if (user_io_get_uart_mode())
 				{
-					menumask |= 0x20;
+					menumask |= 0x40;
 					MenuWrite(n++);
 					int mode = GetUARTMode();
 					const char *p = config_uart_msg[mode];
@@ -2952,11 +3225,11 @@ void HandleUI(void)
 					sprintf(s, " UART mode (%s)            ",p);
 					s[27] = '\x16';
 					s[28] = 0;
-					MenuWrite(n++, s, menusub == 5);
+					MenuWrite(n++, s, menusub == 6);
 				}
 
 				MenuWrite(n++);
-				MenuWrite(n++, " Video processing          \x16", menusub==6);
+				MenuWrite(n++, " Video processing          \x16", menusub==7);
 
 				if (audio_filter_en() >= 0)
 				{
@@ -3066,13 +3339,19 @@ void HandleUI(void)
 				break;
 
 			case 5:
+				start_map_setting(joy_bcount ? joy_bcount + 4 : 8);
+				menustate = MENU_JOYPICK;
+				menusub = 0;
+				break;
+
+			case 6:
 				{
 					menustate = MENU_UART1;
 					menusub = 0;
 				}
 				break;
 
-			case 6:
+			case 7:
 				{
 					menustate = MENU_VIDEOPROC1;
 					menusub = 0;
@@ -3193,7 +3472,7 @@ void HandleUI(void)
 			}
 		}
 
-		if(!hold_cnt && reboot_req) fpga_load_rbf("menu.rbf");
+		if(!hold_cnt && reboot_req) fpga_load_rbf(0);
 		break;
 
 	case MENU_VIDEOPROC1:
@@ -3416,7 +3695,7 @@ void HandleUI(void)
 				break;
 
 			case 14:
-				menusub = 6;
+				menusub = 7;
 				menustate = MENU_COMMON1;
 				break;
 			}
@@ -3655,7 +3934,12 @@ void HandleUI(void)
 				sprintf(s, " MidiLink:             %s", config_midilink_mode[midilink]);
 				OsdWrite(m++, s, menusub == 2);
 
-				if (midilink < 2)
+				if (midilink == 2)
+				{
+					OsdWrite(m++, " mt32-pi Control          \x16", menusub == 3);
+					menumask |= 0x08;
+				}
+				else if (midilink < 2)
 				{
 					sprintf(s, " Type:                %s", midilink ? "  MUNT" : "FSYNTH");
 					OsdWrite(m++, s, menusub == 3);
@@ -3693,7 +3977,7 @@ void HandleUI(void)
 		if (menu || left)
 		{
 			menustate = MENU_COMMON1;
-			menusub = 5;
+			menusub = 6;
 			break;
 		}
 
@@ -3764,10 +4048,19 @@ void HandleUI(void)
 				{
 					int mode = GetUARTMode();
 					int midilink = GetMidiLinkMode();
-					SetUARTMode(0);
-					SetMidiLinkMode(midilink ? 0 : 1);
-					SetUARTMode(mode);
-					menustate = MENU_UART1;
+
+					if (mode == 3 && midilink == 2)
+					{
+						menusub = 0;
+						menustate = MENU_MT32PI_CTRL1;
+					}
+					else
+					{
+						SetUARTMode(0);
+						SetMidiLinkMode(midilink ? 0 : 1);
+						SetUARTMode(mode);
+						menustate = MENU_UART1;
+					}
 				}
 				break;
 
@@ -3792,7 +4085,7 @@ void HandleUI(void)
 				{
 					ResetUART();
 					menustate = MENU_COMMON1;
-					menusub = 5;
+					menusub = 6;
 				}
 				break;
 
@@ -3808,13 +4101,170 @@ void HandleUI(void)
 					speeds[2] = GetUARTbaud(4);
 					sprintf(s, "uartspeed.%s", user_io_get_core_name());
 					FileSaveConfig(s, speeds, sizeof(speeds));
+					mt32pi_usb_save_synth();
 					menustate = MENU_COMMON1;
-					menusub = 5;
+					menusub = 6;
 				}
 				break;
 
 			default:
 				menustate = MENU_NONE1;
+				break;
+			}
+		}
+		break;
+
+
+	case MENU_MT32PI_CTRL1:
+		{
+			static const char *synth_names[] =
+			{
+				"Munt",
+				"FluidSynth",
+				"Nuked-SC55",
+				"Nuked-MT32"
+			};
+
+			static const char *rom_names[] =
+			{
+				"MT-32 Old",
+				"MT-32 New",
+				"CM-32L"
+			};
+
+			helptext_idx = 0;
+
+			menumask = 0x41; // USB Control and Back
+			if (mt32pi_usb_enabled)
+			{
+				menumask |= 0x32; // Synth, stereo and reboot
+				if (mt32pi_usb_synth == 0) menumask |= 0x04;
+				if (mt32pi_usb_synth == 1) menumask |= 0x08;
+			}
+
+			OsdSetTitle("mt32-pi Control");
+			menustate = MENU_MT32PI_CTRL2;
+			parentstate = MENU_MT32PI_CTRL1;
+
+			m = 0;
+			OsdWrite(m++);
+
+			sprintf(s, " USB Control:         %s", mt32pi_usb_enabled ? "On" : "Off");
+			OsdWrite(m++, s, menusub == 0);
+
+			sprintf(s, " Synthesizer:   %s",
+				mt32pi_usb_synth < 4 ? synth_names[mt32pi_usb_synth] : "Not set");
+			OsdWrite(m++, s, menusub == 1, !mt32pi_usb_enabled);
+
+			sprintf(s, " Munt ROM:      %s",
+				rom_names[mt32pi_rom]);
+			OsdWrite(m++, s, menusub == 2,
+				!mt32pi_usb_enabled || mt32pi_usb_synth != 0);
+
+			sprintf(s, " SoundFont:          %02X",
+				mt32pi_soundfont);
+			OsdWrite(m++, s, menusub == 3,
+				!mt32pi_usb_enabled || mt32pi_usb_synth != 1);
+
+			sprintf(s, " Reversed Stereo:    %s",
+				mt32pi_reversed_stereo ? "On" : "Off");
+			OsdWrite(m++, s, menusub == 4, !mt32pi_usb_enabled);
+
+			OsdWrite(m++);
+			OsdWrite(m++, " Reboot mt32-pi", menusub == 5, !mt32pi_usb_enabled);
+
+			while (m < 15) OsdWrite(m++);
+			OsdWrite(15, STD_BACK, menusub == 6);
+		}
+		break;
+
+	case MENU_MT32PI_CTRL2:
+		if (menu || back || (select && menusub == 6))
+		{
+			menusub = 3;
+			menustate = MENU_UART1;
+		}
+		else if (select && menusub == 0)
+		{
+			mt32pi_usb_set_enabled(!mt32pi_usb_enabled);
+			menustate = MENU_MT32PI_CTRL1;
+		}
+		else if (mt32pi_usb_enabled && GetUARTMode() == 3 &&
+		         GetMidiLinkMode() == 2 && (select || plus || minus))
+		{
+			switch (menusub)
+			{
+			case 1:
+				mt32pi_usb_select_synth(minus);
+
+
+				menustate = MENU_MT32PI_CTRL1;
+				break;
+
+			case 2:
+				if (mt32pi_usb_synth == 0)
+				{
+					if (minus)
+					{
+						mt32pi_rom =
+							mt32pi_rom ?
+							mt32pi_rom - 1 : 2;
+					}
+					else
+					{
+						mt32pi_rom =
+							(mt32pi_rom + 1) % 3;
+					}
+
+					snprintf(s, sizeof(s),
+						"/sbin/mlinkutil SYSEX "
+						"F0 7D 01 %02X F7",
+						mt32pi_rom);
+					system(s);
+				}
+
+				menustate = MENU_MT32PI_CTRL1;
+				break;
+
+			case 3:
+				if (mt32pi_usb_synth == 1)
+				{
+					if (minus)
+						mt32pi_soundfont--;
+					else
+						mt32pi_soundfont++;
+
+					snprintf(s, sizeof(s),
+						"/sbin/mlinkutil SYSEX "
+						"F0 7D 02 %02X F7",
+						mt32pi_soundfont);
+					system(s);
+				}
+
+				menustate = MENU_MT32PI_CTRL1;
+				break;
+
+			case 4:
+				mt32pi_reversed_stereo ^= 1;
+
+				snprintf(s, sizeof(s),
+					"/sbin/mlinkutil SYSEX "
+					"F0 7D 04 %02X F7",
+					mt32pi_reversed_stereo);
+				system(s);
+
+				menustate = MENU_MT32PI_CTRL1;
+				break;
+
+			case 5:
+				if (select)
+				{
+					system("/sbin/mlinkutil "
+						"SYSEX F0 7D 00 F7");
+
+					menusub = 3;
+					menustate = MENU_UART1;
+				}
 				break;
 			}
 		}
@@ -4051,31 +4501,17 @@ void HandleUI(void)
 		if (parentstate != MENU_MISC1)
 		{
 			for (int i = 0; i < OsdGetSize() - 1; i++) OsdWrite(i, "", 0, 0);
-			flag = 1;
-			for (int i = 1; i < 4; i++) if (FileExists(cfg_get_name(i))) flag |= 1 << i;
-			flag |= altcfg() << 4;
-			menusub = 3;
+			menusub = ini_keep_sub ? 0 : 3;
+			ini_keep_sub = 0;
 		}
 		parentstate = MENU_MISC1;
 
 		OsdWrite(1, "         Information");
 
-		if (menusub != 0) flag = (flag & 0xF) | (altcfg() << 4);
-		strcpy(s, " Config:");
-		m = 0;
-		for (int i = 0; i < 4; i++)
-		{
-			int en = flag & (1 << i);
-			if (i == (flag >> 4) && en) strcat(s, "\xc");
-			strcat(s, " ");
-			if (m) strcat(s, "\xc ");
-			m = (i == (flag >> 4) && en);
-			if (!en) strcat(s, "\xb");
-			strcat(s, cfg_get_label(i));
-			if (!en) strcat(s, "\xb");
-		}
-		strcat(s, " ");
-		if (m) strcat(s, "\xc");
+		snprintf(s, 28, " Config: %s", ini_display_name(altcfg()));
+		for (int i = strlen(s); i < 27; i++) s[i] = ' ';
+		s[27] = 0x16;
+		s[28] = 0;
 		OsdWrite(10, s, menusub == 0);
 
 		m = get_core_volume();
@@ -4110,6 +4546,40 @@ void HandleUI(void)
 		OsdWrite(15, STD_EXIT, menusub == 3, 0, OSD_ARROW_RIGHT);
 		break;
 
+	case MENU_INI_LIST1:
+		helptext_idx = 0;
+		menumask = 0;
+		OsdSetTitle("Config");
+		ini_list_print();
+		menustate = MENU_INI_LIST2;
+		parentstate = menustate;
+		break;
+
+	case MENU_INI_LIST2:
+		if (menu)
+		{
+			ini_keep_sub = 1;
+			menustate = MENU_MISC1;
+			break;
+		}
+
+		if (select)
+		{
+			if (ini_list_num) user_io_set_ini(ini_list[ini_list_sel]);
+			break;
+		}
+
+		if (up) ini_list_move(-1);
+		else if (down) ini_list_move(1);
+		else if (c == KEY_PAGEUP || left) ini_list_move(-OsdGetSize());
+		else if (c == KEY_PAGEDOWN || right) ini_list_move(OsdGetSize());
+		else if (c == KEY_HOME) ini_list_move(-ini_list_num);
+		else if (c == KEY_END) ini_list_move(ini_list_num);
+		else break;
+
+		menustate = MENU_INI_LIST1;
+		break;
+
 	case MENU_MISC2:
 		printSysInfo();
 		if ((select && menusub == 3) || menu)
@@ -4117,24 +4587,10 @@ void HandleUI(void)
 			menustate = MENU_NONE1;
 			break;
 		}
-		else if (menusub == 0 && (right || left || minus || plus || select))
+		else if (menusub == 0 && select)
 		{
-			uint8_t i = flag >> 4;
-			if (select)
-			{
-				user_io_set_ini(i);
-			}
-			else
-			{
-				do
-				{
-					if (right || plus) i = (i + 1) & 3;
-					else i = (i - 1) & 3;
-				} while (!(flag & (1 << i)));
-
-				flag = (flag & 0xF) | (i << 4);
-			}
-			menustate = MENU_MISC1;
+			ini_list_init();
+			menustate = MENU_INI_LIST1;
 		}
 		else if(menusub == 1 && (right || left || minus || plus))
 		{
@@ -4154,7 +4610,7 @@ void HandleUI(void)
 			case CORE_TYPE_8BIT:
 				if (is_menu())
 				{
-					menusub = 4;
+					menusub = MENU_SYSTEM_SUB_HELP;
 					menustate = MENU_SYSTEM1;
 				}
 				else if (is_minimig())
@@ -4190,13 +4646,41 @@ void HandleUI(void)
 		break;
 
 	case MENU_JOYRESET:
-		OsdWrite(3);
-		OsdWrite(4, "       Reset to default");
-		OsdWrite(5);
+		if (get_map_type() == 3)
+		{
+			OsdWrite(3);
+			OsdWrite(4, "       Reset to default");
+			OsdWrite(5);
+			menustate = MENU_JOYRESET2;
+			break;
+		}
+		pause_map_setting(1);
+		for (int i = 0; i < OsdGetSize(); i++) OsdWrite(i);
+		m = 6;
+		menumask = 3;
+		OsdWrite(m++, "    Reset saved mapping?");
+		OsdWrite(m++, "           No", menusub == 0);
+		OsdWrite(m++, "           Yes", menusub == 1);
+		OsdWrite(m++, "     A/Enter to confirm");
+		parentstate = menustate;
 		menustate = MENU_JOYRESET1;
 		break;
 
 	case MENU_JOYRESET1:
+		if (menu || back || (select && !menusub))
+		{
+			pause_map_setting(0);
+			menustate = MENU_JOYDIGMAP;
+		}
+		else if (select)
+		{
+			finish_map_setting(2);
+			menustate = MENU_COMMON1;
+			menusub = 1;
+		}
+		break;
+
+	case MENU_JOYRESET2:
 		if (!user_io_user_button())
 		{
 			finish_map_setting(2);
@@ -4214,45 +4698,64 @@ void HandleUI(void)
 		flash_timer = 0;
 		flash_state = 0;
 		for (int i = 0; i < OsdGetSize(); i++) OsdWrite(i);
+		joymap_rows_valid = 0;
+		joymap_name[0] = 0;
 		if (is_menu())
 		{
-			OsdWrite(8, "          Esc \x16 Cancel");
-			OsdWrite(9, "        Enter \x16 Finish");
+			OsdWrite(7, "      Esc/OSD \x16 Cancel");
+			OsdWrite(8, "        Enter \x16 Finish");
 		}
 		else
 		{
-			OsdWrite(8, "    Menu-hold \x16 Cancel");
-			OsdWrite(9, "        Enter \x16 Finish");
+			OsdWrite(9, " Esc/OSD/Hold Select \x16 Cancel");
+			OsdWrite(10, "   Enter/Hold Start \x16 Finish");
 		}
 		break;
 
 	case MENU_JOYDIGMAP1:
 		{
-			int line_info = 0;
+			int show_combo_hint = 0;
+			int save_now = finish;
+			char id_line[64] = { 0 };
+			const char *subtitle = 0;
+			const char *map_hold_feedback = get_map_hold_feedback();
+			const int show_nav_hold = is_map_nav_hold_feedback(map_hold_feedback);
+			char info_line[32] = { 0 };
+			const int gamepad_session = is_menu() && joy_bcount && !get_menu_mouse_map();
+			const int show_gamepad = gamepad_session && get_map_button() <= SYS_MAP_POS_OSD + 2;
 			if (get_map_clear())
 			{
-				OsdWrite(3);
-				OsdWrite(4, "          Clearing");
-				OsdWrite(5);
-				joymap_first = 1;
+				joymap_write_row(2);
+				joymap_write_row(3, "          Clearing");
+				if (!get_map_set()) joymap_first = 1;
 				break;
 			}
 
 			if (get_map_cancel())
 			{
-				OsdWrite(3);
-				OsdWrite(4, "          Canceling");
-				OsdWrite(5);
+				joymap_write_row(2);
+				joymap_write_row(3, "          Canceling");
 				break;
 			}
 
-			if (is_menu() && !get_map_button()) OsdWrite(7);
+			if (back && step_back_map_setting())
+			{
+				back = 0;
+				save_now = 0;
+			}
 
 			const char* p = 0;
 			if (get_map_button() < 0)
 			{
-				strcpy(s, joy_ana_map[get_map_button() + 6]);
-				OsdWrite(7, "   Space/User \x16 Skip");
+				const char *pa = joy_ana_map[get_map_button() + 6];
+				s[0] = 0;
+				int len = (30 - (int)strlen(pa)) / 2;
+				while (len > 0)
+				{
+					strcat(s, " ");
+					len--;
+				}
+				strcat(s, pa);
 			}
 			else if (get_map_button() < DPAD_NAMES)
 			{
@@ -4263,14 +4766,13 @@ void HandleUI(void)
 				p = joy_bnames[get_map_button() - DPAD_NAMES];
 				if (is_menu())
 				{
-					if (!get_map_type()) joy_bcount = 17;
-					if (get_map_button() == SYS_BTN_OSD_KTGL)
+					if (!get_menu_mouse_map())
 					{
-						p = joy_button_map[DPAD_BUTTON_NAMES + get_map_type()];
-						if (get_map_type())
+						if (!get_map_type()) joy_bcount = SYS_MAP_KEYBOARD_BUTTON_COUNT;
+						if (get_map_button() == SYS_MAP_POS_OSD)
 						{
-							OsdWrite(12, "   (can use 2-button combo)");
-							line_info = 1;
+							p = joy_button_map[DPAD_BUTTON_NAMES + get_map_type()];
+							if (get_map_type()) show_combo_hint = 1;
 						}
 					}
 				}
@@ -4280,83 +4782,134 @@ void HandleUI(void)
 				p = (get_map_button() < DPAD_BUTTON_NAMES) ? joy_button_map[get_map_button()] : joy_button_map[DPAD_BUTTON_NAMES + get_map_type()];
 			}
 
-			if (get_map_button() >= 0)
+			char nav_hold_bar[32];
+			if (show_nav_hold)
 			{
-				if (is_menu() && get_map_button() > SYS_BTN_CNT_ESC)
+				show_combo_hint = 0;
+				const int nav_hold = get_map_hold_progress();
+				if (nav_hold >= 0)
 				{
-					strcpy(s, joy_button_map[(get_map_button() - SYS_BTN_CNT_ESC - 1) + DPAD_BUTTON_NAMES + 2]);
-				}
-				else
-				{
-					s[0] = 0;
-					int len = (30 - (strlen(p) + 7)) / 2;
-					while (len > 0)
-					{
-						strcat(s, " ");
-						len--;
-					}
-
-					strcat(s, "Press: ");
-					strcat(s, p);
+					snprintf(nav_hold_bar, sizeof(nav_hold_bar), "%s ", !strcmp(map_hold_feedback, "Skip/Unmap") ? "Skip" :
+						!strcmp(map_hold_feedback, "Previous") ? "Prev" : map_hold_feedback);
+					progress_boxes(nav_hold_bar + strlen(nav_hold_bar), 16, nav_hold, 100);
+					subtitle = nav_hold_bar;
 				}
 			}
 
-			OsdWrite(3, s, 0, 0);
-			OsdWrite(4);
-
-			if(is_menu() && joy_bcount && get_map_button() >= SYS_BTN_RIGHT && get_map_button() <= SYS_BTN_START)
+			char trigger_bar[32];
+			const int trigger_level = get_map_trigger_level();
+			if (!subtitle && !show_nav_hold && trigger_level >= 0)
 			{
-				// draw an on-screen gamepad to help with central button mapping
+				strcpy(trigger_bar, "Analog ");
+				progress_boxes(trigger_bar + 7, 16, trigger_level, 255);
+				subtitle = trigger_bar;
+			}
+
+			char osd_hold_bar[32];
+			const int osd_hold = show_combo_hint ? get_map_osd_hold() : -1;
+			if (!subtitle && osd_hold >= 100)
+			{
+				subtitle = "Menu: hold 1s";
+			}
+			else if (!subtitle && osd_hold >= 15)
+			{
+				strcpy(osd_hold_bar, "Hold ");
+				progress_boxes(osd_hold_bar + 5, 16, osd_hold, 100);
+				subtitle = osd_hold_bar;
+			}
+
+			if (get_map_button() >= 0)
+			{
+				s[0] = 0;
+				int len = (30 - (strlen(p) + 7)) / 2;
+				while (len > 0)
+				{
+					strcat(s, " ");
+					len--;
+				}
+
+				strcat(s, "Press: ");
+				strcat(s, p);
+			}
+
+			if (get_map_vid() || get_map_pid())
+			{
+				char id_text[48];
+				sprintf(id_text, "%s ID: %04x:%04x", get_map_type() ? "Joypad" : "Keyboard", get_map_vid(), get_map_pid());
+				int len = (30 - (int)strlen(id_text)) / 2;
+				while (len-- > 0) strcat(id_line, " ");
+				strcat(id_line, id_text);
+			}
+
+			if (subtitle)
+			{
+				int len = (30 - (int)strlen(subtitle)) / 2;
+				while (len-- > 0) strcat(info_line, " ");
+				strcat(info_line, subtitle);
+			}
+			else if (show_combo_hint)
+			{
+				strcpy(info_line, " Tap, 2-btn combo or hold 1s");
+			}
+
+			if (show_gamepad)
+			{
+				const char *name = get_map_type() ? get_map_gcdb_name() : "";
+				if (strcmp(joymap_name, name))
+				{
+					snprintf(joymap_name, sizeof(joymap_name), "%s", name);
+					ScrollReset();
+				}
+				char name_line[64] = { 0 };
+				for (int len = (30 - (int)strlen(joymap_name)) / 2; len > 0; len--) strcat(name_line, " ");
+				strncat(name_line, joymap_name, 29);
+				joymap_write_row(0, name_line);
+				joymap_scroll_name();
+				joymap_write_row(1, id_line);
+				joymap_write_row(2, info_line);
+				joymap_write_row(3, s);
+				const int keyboard = !get_map_type();
+				const int menu_prompt = get_map_button() == SYS_MAP_POS_OSD;
+				const int dpad_test = get_map_button() < -4;
+				joymap_write_row(12, dpad_test ? "   Space/User \x16 Skip" : keyboard ? "         User \x16 Skip" :
+					menu_prompt ? "   Space/User \x16 Skip" : " Space/User/Hold Right \x16 Skip");
+				joymap_write_row(13, keyboard ? "" : (menu_prompt || dpad_test) ? "    Backspace \x16 Prev" : " Backspace/Hold Left \x16 Prev");
+				const int no_holds = keyboard || menu_prompt || dpad_test;
+				joymap_write_row(14, no_holds ? "      Esc/OSD \x16 Cancel" : " Esc/OSD/Hold Select \x16 Cancel");
+				joymap_write_row(15, no_holds ? "        Enter \x16 Finish" : "   Enter/Hold Start \x16 Finish");
+			}
+			else if (!gamepad_session)
+			{
+				joymap_write_row(1, id_line);
+				joymap_write_row(2, info_line);
+				joymap_write_row(3, s);
+				joymap_write_row(4);
+				const int hints = (get_map_vid() || get_map_pid()) && (get_map_button() > 0 || !joymap_first);
+				const int pad_core = get_map_type() == 1 && !is_menu();
+				joymap_write_row(5, !hints ? ((get_map_vid() || get_map_pid()) ? "" : "   Space/User \x16 Skip") : !get_map_type() ? "         User \x16 Skip" :
+					is_menu() ? "   Space/User \x16 Skip" : " Space/User/Hold Right \x16 Skip");
+				joymap_write_row(6, (!hints || !get_map_type()) ? "" : pad_core ? " Backspace/Hold Left \x16 Prev" : "    Backspace \x16 Prev");
+			}
+
+			if (show_gamepad)
+			{
 				if (!flash_timer || CheckTimer(flash_timer))
 				{
 					flash_timer = GetTimer(100);
-					if (flash_state)
+					uint32_t controls = (get_map_button() == SYS_MAP_POS_OSD && !get_map_type()) ? 0 :
+						joymap_pad_controls_for_pos(get_map_button());
+					if (get_map_button() == SYS_MAP_POS_OSD)
 					{
-						switch (get_map_button())
-						{
-							case SYS_BTN_L:      OsdWrite(10, "  \x86   \x88               \x86 R \x88  "); break;
-							case SYS_BTN_R:      OsdWrite(10, "  \x86 L \x88               \x86   \x88  "); break;
-							case SYS_BTN_UP:     OsdWrite(12, " \x83                     X   \x83");        break;
-							case SYS_BTN_X:      OsdWrite(12, " \x83   U                     \x83");        break;
-							case SYS_BTN_A:      OsdWrite(13, " \x83 L \x1b R  Sel Start  Y     \x83");     break;
-							case SYS_BTN_Y:      OsdWrite(13, " \x83 L \x1b R  Sel Start      A \x83");     break;
-							case SYS_BTN_LEFT:   OsdWrite(13, " \x83   \x1b R  Sel Start  Y   A \x83");     break;
-							case SYS_BTN_RIGHT:  OsdWrite(13, " \x83 L \x1b    Sel Start  Y   A \x83");     break;
-							case SYS_BTN_SELECT: OsdWrite(13, " \x83 L \x1b R      Start  Y   A \x83");     break;
-							case SYS_BTN_START:  OsdWrite(13, " \x83 L \x1b R  Sel        Y   A \x83");     break;
-							case SYS_BTN_DOWN:   OsdWrite(14, " \x83       \x86\x81\x81\x81\x81\x81\x81\x81\x81\x81\x88   B   \x83"); break;
-							case SYS_BTN_B:      OsdWrite(14, " \x83   D   \x86\x81\x81\x81\x81\x81\x81\x81\x81\x81\x88       \x83"); break;
-						}
+						int first, second;
+						get_map_osd_positions(&first, &second);
+						if (first >= 0 || second >= 0)
+							controls = (first >= 0 ? joymap_pad_controls_for_pos(first) : 0) |
+								(second >= 0 ? joymap_pad_controls_for_pos(second) : 0);
 					}
-					else
-					{
-						OsdWrite(10, "  \x86 L \x88               \x86 R \x88  ");
-						OsdWrite(11, " \x86\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x81\x88");
-						OsdWrite(12, " \x83   U                 X   \x83");
-						OsdWrite(13, " \x83 L \x1b R  Sel Start  Y   A \x83");
-						OsdWrite(14, " \x83   D   \x86\x81\x81\x81\x81\x81\x81\x81\x81\x81\x88   B   \x83");
-						OsdWrite(15, " \x8b\x81\x81\x81\x81\x81\x81\x81\x8a         \x8b\x81\x81\x81\x81\x81\x81\x81\x8a");
-					}
+					joymap_draw_pad(flash_state ? controls : 0);
 					flash_state = !flash_state;
 				}
 			}
-			else
-			{
-				if(flash_timer)
-				{
-					//clear all gamepad gfx
-					OsdWrite(10);
-					OsdWrite(11);
-					OsdWrite(12);
-					OsdWrite(13);
-					OsdWrite(14);
-					OsdWrite(15);
-					flash_timer = 0;
-				}
-
-				if (!line_info) OsdWrite(12);
-			}
-
 			if (get_map_vid() || get_map_pid())
 			{
 				if (!is_menu() && get_map_type() && !has_default_map() && !get_map_set())
@@ -4370,40 +4923,257 @@ void HandleUI(void)
 				}
 				else
 				{
-					sprintf(s, "   %s ID: %04x:%04x", get_map_type() ? "Joystick" : "Keyboard", get_map_vid(), get_map_pid());
 					if (get_map_button() > 0 || !joymap_first)
 					{
-						OsdWrite(7, (!get_map_type()) ? "         User \x16 Undefine" :
-							is_menu() ? "   User/Space \x16 Undefine" : "    User/Menu \x16 Undefine");
-
-						if (!get_map_type()) OsdWrite(9);
+						if (!get_map_type() && !show_gamepad) OsdWrite(is_menu() ? 8 : 10);
 					}
-					OsdWrite(5, s);
-					if (!is_menu()) OsdWrite(10, "          F12 \x16 Clear all");
+					if (!is_menu())
+					{
+						joymap_write_row(7, "          F12 \x16 Clear all");
+						joymap_write_row(8, "    Hold User \x16 Reset mapping");
+						joymap_write_row(9, get_map_type() ? " Esc/OSD/Hold Select \x16 Cancel" : "      Esc/OSD \x16 Cancel");
+					}
 				}
 			}
 
-			if (!is_menu() && (get_map_button() >= (joy_bcount ? joy_bcount + 4 : 8) || (select & get_map_vid() & get_map_pid())) && joymap_first && get_map_type())
+			const int existing = pause_map_for_existing_map();
+			if (existing)
+			{
+				joymap_saved_map = existing == 2;
+				menustate = MENU_JOYKEEP;
+				menusub = 0;
+				break;
+			}
+
+			if (!is_menu() && (get_map_button() >= (joy_bcount ? joy_bcount + 4 : 8) || (save_now && get_map_vid() && get_map_pid())) && joymap_first && get_map_type())
 			{
 				finish_map_setting(0);
+				joymap_confirm_armed = 1;
 				menustate = MENU_JOYDIGMAP3;
 				menusub = 0;
 			}
-			else if (select || menu || get_map_button() >= (joy_bcount ? joy_bcount + 4 : 8))
+			else if ((save_now && get_map_dev() >= 0) || menu || hold_finish || get_map_button() >= (joy_bcount ? joy_bcount + 4 : 8))
 			{
-				finish_map_setting(menu);
-				if (is_menu())
+				if (is_menu() && !menu && !save_now && get_map_type() == 1 && !get_menu_mouse_map() && get_map_dev() >= 0)
 				{
-					menustate = MENU_SYSTEM1;
-					menusub = 2;
+					confirm_map_setting();
+					menustate = MENU_JOYSAVE;
 				}
 				else
 				{
-					menustate = MENU_COMMON1;
-					menusub = 2;
+					finish_map_setting(menu);
+					if (is_menu())
+					{
+						menustate = MENU_SYSTEM1;
+						menusub = get_menu_mouse_map() ? 3 : 2;
+					}
+					else
+					{
+						menustate = MENU_COMMON1;
+						menusub = 2;
+					}
 				}
 			}
 		}
+		break;
+
+	case MENU_JOYSAVE:
+		menumask = 0;
+		joymap_write_row(2);
+		joymap_write_row(3, "        Save mapping?");
+		joymap_write_row(12, "    OK/Start/Enter \x16 Save");
+		joymap_write_row(13, "      Back/Esc \x16 Cancel");
+		joymap_write_row(14);
+		joymap_write_row(15);
+		joymap_draw_pad(0);
+		menustate = MENU_JOYSAVE1;
+		break;
+
+	case MENU_JOYSAVE1:
+		{
+			joymap_scroll_name();
+			const int confirm = get_map_confirm();
+			if (confirm || select || menu)
+			{
+				joymap_saved = confirm > 0 || (select && confirm >= 0);
+				joymap_saved_controls = joymap_saved ? joymap_pad_controls_for_map(get_map_values()) : 0;
+				finish_map_setting(joymap_saved ? 0 : 1);
+				menustate = MENU_JOYSAVE2;
+			}
+		}
+		break;
+
+	case MENU_JOYSAVE2:
+		joymap_write_row(3, joymap_saved ? "        Mapping saved" : "      Mapping discarded");
+		joymap_write_row(12);
+		joymap_write_row(13);
+		joymap_status_timer = GetTimer(2000);
+		joymap_blink_timer = GetTimer(250);
+		joymap_blink_on = 1;
+		joymap_draw_pad(joymap_saved_controls);
+		menustate = MENU_JOYSAVE3;
+		break;
+
+	case MENU_JOYSAVE3:
+		joymap_scroll_name();
+		if (CheckTimer(joymap_status_timer) || select || menu || back)
+		{
+			menustate = MENU_SYSTEM1;
+			menusub = 2;
+		}
+		else if (joymap_saved_controls && CheckTimer(joymap_blink_timer))
+		{
+			joymap_blink_timer = GetTimer(250);
+			joymap_blink_on = !joymap_blink_on;
+			joymap_draw_pad(joymap_blink_on ? joymap_saved_controls : 0);
+		}
+		break;
+
+	case MENU_JOYKEEP:
+		for (int i = 2; i < OsdGetSize(); i++) OsdWrite(i);
+		menumask = 1 | (is_menu() ? 2 : 0) | 4 | (joymap_saved_map ? 8 : 0);
+		if (joymap_saved_map)
+		{
+			OsdWrite(3, "     Saved mapping found");
+			OsdWrite(5, is_menu() ? "  Change it, or delete it to" : " Delete it to go back to the");
+			OsdWrite(6, !is_menu() ? "      automatic mapping." : joymap_name[0] ? " go back to gamecontrollerdb." : "   go back to the defaults.");
+			m = 8;
+		}
+		else
+		{
+			OsdWrite(3, "  Mapped by gamecontrollerdb");
+			OsdWrite(5, " This pad should work as is.");
+			if (is_menu())
+			{
+				OsdWrite(6, " Most people keep it or only");
+				OsdWrite(7, "  change Menu, OK and Back.");
+				OsdWrite(8, "Remap all only if it's wrong.");
+				m = 10;
+			}
+			else
+			{
+				OsdWrite(6, "  Remap only if it's wrong.");
+				m = 8;
+			}
+		}
+		OsdWrite(m++, "      Keep this mapping", menusub == 0);
+		if (is_menu()) OsdWrite(m++, "   Change Menu, OK and Back", menusub == 1);
+		OsdWrite(m++, "      Remap all buttons", menusub == 2);
+		if (joymap_saved_map) OsdWrite(m++, "     Delete saved mapping", menusub == 3);
+		OsdWrite(m + 1, "     A/Enter to confirm");
+		parentstate = menustate;
+		menustate = MENU_JOYKEEP1;
+		break;
+
+	case MENU_JOYKEEP1:
+		joymap_scroll_name();
+		if (select && menusub == 3)
+		{
+			finish_map_setting(2);
+			menumask = 0;
+			for (int i = 2; i < OsdGetSize(); i++) OsdWrite(i);
+			OsdWrite(3, "       Mapping deleted");
+			joymap_status_timer = GetTimer(2000);
+			menustate = MENU_JOYKEEP2;
+		}
+		else if (menu || back || (select && !menusub))
+		{
+			finish_map_setting(1);
+			joymap_system_return(MENU_SYSTEM_SUB_JOYPAD_MAP, 2);
+		}
+		else if (select)
+		{
+			if (menusub == 1) map_menu_buttons_only();
+			pause_map_setting(0);
+			menustate = MENU_JOYDIGMAP;
+		}
+		break;
+
+	case MENU_JOYKEEP2:
+		joymap_scroll_name();
+		if (CheckTimer(joymap_status_timer) || select || menu || back) joymap_system_return(MENU_SYSTEM_SUB_JOYPAD_MAP, 2);
+		break;
+
+	case MENU_JOYPICK:
+		helptext_idx = 0;
+		menumask = 0;
+		OsdSetTitle("Reset buttons", 0);
+		for (int i = 0; i < OsdGetSize(); i++) OsdWrite(i);
+		OsdWrite(6, "   Press a button on the");
+		OsdWrite(7, "    controller to reset");
+		OsdWrite(9, "         Esc \x16 Cancel");
+		menustate = MENU_JOYPICK1;
+		break;
+
+	case MENU_JOYPICK1:
+		if (menu || back)
+		{
+			finish_map_setting(1);
+			joymap_system_return(MENU_SYSTEM_SUB_JOYPAD_RESET, 5);
+		}
+		else if (get_map_dev() < 0)
+		{
+			if (get_map_button() != (is_menu() ? -6 : 0)) start_map_setting(get_map_count());
+		}
+		else
+		{
+			const char *name = get_map_type() ? get_map_gcdb_name() : "";
+			char id_text[48];
+			snprintf(id_text, sizeof(id_text), "%s ID: %04x:%04x", get_map_type() ? "Joypad" : "Keyboard", get_map_vid(), get_map_pid());
+			joymap_pick_name[0] = 0;
+			for (int len = (30 - (int)strlen(name)) / 2; len > 0; len--) strcat(joymap_pick_name, " ");
+			strncat(joymap_pick_name, name, 29);
+			joymap_pick_id[0] = 0;
+			for (int len = (30 - (int)strlen(id_text)) / 2; len > 0; len--) strcat(joymap_pick_id, " ");
+			strcat(joymap_pick_id, id_text);
+			joymap_pick_saved = has_saved_map();
+			pause_map_for_prompt();
+			menustate = MENU_JOYPICK2;
+			menusub = 0;
+		}
+		break;
+
+	case MENU_JOYPICK2:
+		for (int i = 0; i < OsdGetSize(); i++) OsdWrite(i);
+		OsdWrite(3, joymap_pick_name);
+		OsdWrite(4, joymap_pick_id);
+		if (joymap_pick_saved)
+		{
+			menumask = 3;
+			OsdWrite(6, "    Reset saved mapping?");
+			OsdWrite(8, "           No", menusub == 0);
+			OsdWrite(9, "           Yes", menusub == 1);
+			OsdWrite(10, "     A/Enter to confirm");
+		}
+		else
+		{
+			menumask = 1;
+			OsdWrite(6, "   No saved mapping found");
+			OsdWrite(8, "           Back", menusub == 0);
+		}
+		parentstate = menustate;
+		menustate = MENU_JOYPICK3;
+		break;
+
+	case MENU_JOYPICK3:
+		if (menu || back || (select && !menusub))
+		{
+			finish_map_setting(1);
+			joymap_system_return(MENU_SYSTEM_SUB_JOYPAD_RESET, 5);
+		}
+		else if (select)
+		{
+			finish_map_setting(2);
+			menumask = 0;
+			for (int i = 6; i < OsdGetSize(); i++) OsdWrite(i);
+			OsdWrite(6, "        Mapping reset");
+			joymap_status_timer = GetTimer(2000);
+			menustate = MENU_JOYPICK4;
+		}
+		break;
+
+	case MENU_JOYPICK4:
+		if (CheckTimer(joymap_status_timer) || select || menu || back) joymap_system_return(MENU_SYSTEM_SUB_JOYPAD_RESET, 5);
 		break;
 
 	case MENU_JOYDIGMAP2:
@@ -4422,6 +5192,7 @@ void HandleUI(void)
 		OsdWrite(m++, "    alternative buttons?");
 		OsdWrite(m++, "           No", menusub == 0);
 		OsdWrite(m++, "           Yes", menusub == 1);
+		OsdWrite(m++, "     A/Enter to confirm");
 		parentstate = menustate;
 		menustate = MENU_JOYDIGMAP4;
 		break;
@@ -4429,20 +5200,27 @@ void HandleUI(void)
 	case MENU_JOYDIGMAP4:
 		if (menu)
 		{
+			joymap_confirm_armed = 0;
 			menustate = MENU_COMMON1;
 			menusub = 2;
 			break;
 		}
-		else if (select)
+		else if (joymap_confirm_armed)
+		{
+			if (!finish && !select) joymap_confirm_armed = 0;
+		}
+		else if (finish || select)
 		{
 			switch (menusub)
 			{
 			case 0:
+				joymap_confirm_armed = 0;
 				menustate = MENU_COMMON1;
 				menusub = 2;
 				break;
 
 			case 1:
+				joymap_confirm_armed = 0;
 				start_map_setting(joy_bcount ? joy_bcount + 4 : 8, 1);
 				menustate = MENU_JOYDIGMAP;
 				menusub = 0;
@@ -4634,7 +5412,7 @@ void HandleUI(void)
 				osd_unlocked = 1;
 				osd_lock_timer = GetTimer(cfg.osd_lock_time * 1000);
 				menustate = MENU_NONE2;
-				menu_key_set(KEY_F12);
+				menu_key_set(KEY_F12 | UPSTROKE); // a release: the next OSD press still reads as one
 			}
 			else
 			{
@@ -4722,8 +5500,8 @@ void HandleUI(void)
 				fs_Options = SCANO_DIR;
 				fs_MenuSelect = MENU_ST_FDD_FILE_SELECTED;
 				fs_MenuCancel = MENU_ST_MAIN1;
-				strcpy(fs_pFileExt, "ST");
-				if (select) SelectFile(Selected_F[menusub], "ST", fs_Options, fs_MenuSelect, fs_MenuCancel, menusub);
+				strcpy(fs_pFileExt, "ST STXSCPIPF");
+				if (select) SelectFile(Selected_F[menusub], "ST STXSCPIPF", fs_Options, fs_MenuSelect, fs_MenuCancel, menusub);
 				else if (recent_init(menusub)) menustate = MENU_RECENT1;
 			}
 		}
@@ -4835,7 +5613,7 @@ void HandleUI(void)
 		break;
 
 	case MENU_ST_SYSTEM1:
-		menumask = 0x1fffb;
+		menumask = 0x3fffb;
 		OsdSetTitle("Config", 0);
 		helptext_idx = 0;
 
@@ -4896,27 +5674,31 @@ void HandleUI(void)
 			else                                        strcat(s, "Full");
 			MenuWrite(m++, s, menusub == 11);
 
+			strcpy(s, " Border:     ");
+			strcat(s, (tos_get_extctrl() & 0x2000) ? "No" : "Yes");
+			MenuWrite(m++, s, menusub == 12);
+
 			strcpy(s, " Scale:      ");
 			strcat(s, config_scale[(tos_get_extctrl() >> 11) & 3]);
-			MenuWrite(m++, s, menusub == 12);
+			MenuWrite(m++, s, menusub == 13);
 
 			strcpy(s, " Scanlines:  ");
 			strcat(s, tos_scanlines[(tos_system_ctrl() >> 20) & 3]);
-			MenuWrite(m++, s, menusub == 13);
+			MenuWrite(m++, s, menusub == 14);
 			MenuWrite(m++);
 
 			strcpy(s, " Dongle:     ");
 			if (tos_system_ctrl() & TOS_CONTROL_DONGLE) strcat(s, "Cubase");
 			else                                        strcat(s, "None");
-			MenuWrite(m++, s, menusub == 14);
+			MenuWrite(m++, s, menusub == 15);
 			MenuWrite(m++);
 
 			strcpy(s, " YM-Audio:   ");
 			strcat(s, tos_stereo[(tos_system_ctrl() & TOS_CONTROL_STEREO) ? 1 : 0]);
-			MenuWrite(m++, s, menusub == 15);
+			MenuWrite(m++, s, menusub == 16);
 			MenuWrite(m++);
 
-			MenuWrite(m++, STD_BACK, menusub == 16);
+			MenuWrite(m++, STD_BACK, menusub == 17);
 
 			if (!adjvisible) break;
 			firstmenu += adjvisible;
@@ -5040,6 +5822,11 @@ void HandleUI(void)
 				break;
 
 			case 12:
+				tos_set_extctrl(tos_get_extctrl() ^ 0x2000);
+				menustate = MENU_ST_SYSTEM1;
+				break;
+
+			case 13:
 				{
 					int mode = ((tos_get_extctrl() >> 11) + (minus ? -1 : 1)) & 3;
 					tos_set_extctrl((tos_get_extctrl() & ~0x1800) | (mode << 11));
@@ -5047,7 +5834,7 @@ void HandleUI(void)
 				}
 				break;
 
-			case 13:
+			case 14:
 				{
 					// next scanline state
 					int scan = ((tos_system_ctrl() >> 20) + (minus ? -1 : 1)) & 3;
@@ -5056,18 +5843,18 @@ void HandleUI(void)
 				}
 				break;
 
-			case 14:
+			case 15:
 				tos_update_sysctrl(tos_system_ctrl() ^ TOS_CONTROL_DONGLE);
 				menustate = MENU_ST_SYSTEM1;
 				break;
 
-			case 15:
+			case 16:
 				tos_update_sysctrl(tos_system_ctrl() ^ TOS_CONTROL_STEREO);
 				menustate = MENU_ST_SYSTEM1;
 				break;
 
 
-			case 16:
+			case 17:
 				menustate = MENU_ST_MAIN1;
 				menusub = 5;
 				if (need_reset)
@@ -6087,11 +6874,21 @@ void HandleUI(void)
 			strcat(s, (minimig_config.autofire & 0x8) ? " ON" : "OFF");
 			MenuWrite(m++, s, menusub == 6, 0);
 			strcpy(s, " User Port:    ");
-			strcat(s, (minimig_config.userport == mmup_misterfloppy) ? "MiSTer Floppy" : "      MT32-Pi");
+			strcat(s, (minimig_config.userport == mmup_misterfloppy) ? "MiSTer Floppy" :
+			          (minimig_config.userport == mmup_snac1) ? "   SNAC Joy 1" :
+			          (minimig_config.userport == mmup_snac2) ? "   SNAC Joy 2" : "      MT32-Pi");
 			MenuWrite(m++, s, menusub == 7, 0);
 
+			if (minimig_config.userport == mmup_snac1 || minimig_config.userport == mmup_snac2)
+			{
+				strcpy(s, " SNAC Autofire:");
+				strcat(s, (minimig_config.snac_autofire % 3 == 2) ? "         Fast" :
+				          (minimig_config.snac_autofire % 3 == 1) ? "         Slow" : "          Off");
+				menumask |= 0x100;
+				MenuWrite(m++, s, menusub == 8, 0);
+			}
 			// Configure for MT32-Pi or MiSTer Floppy if detected
-			if ( ((minimig_config.userport == mmup_misterfloppy) && (osdMask & 64)) ||
+			else if ( ((minimig_config.userport == mmup_misterfloppy) && (osdMask & 64)) ||
 				 ((minimig_config.userport == mmup_mp32pi) && (osdMask & 1)))
 			{
 				menumask |= 0x100;
@@ -6240,7 +7037,7 @@ void HandleUI(void)
 			} else if (menusub == 7)
 			{
 				// Toggle
-				minimig_config.userport = minimig_config.userport==mmup_mp32pi ? mmup_misterfloppy : mmup_mp32pi;
+				minimig_config.userport = (mm_userportMode)((minimig_config.userport + 1) & 3);
 				menustate = MENU_MINIMIG_CHIPSET1;
 				minimig_ConfigUserPort(minimig_config.userport);
 				usleep(300000);  // wait so it can be detected
@@ -6269,6 +7066,12 @@ void HandleUI(void)
 					{
 						case mmup_mp32pi: menustate = MENU_MT32PI_MAIN1; menusub = 0; break;
 						case mmup_misterfloppy: menustate = MENU_MISTERFLOPPY_MAIN1; menusub = 0; break;
+						case mmup_snac1:
+						case mmup_snac2:
+							minimig_config.snac_autofire = (minimig_config.snac_autofire + 1) % 3;
+							minimig_ConfigUserPort(minimig_config.userport);
+							menustate = MENU_MINIMIG_MAIN1;
+							break;
 					}
 				}
 				else if (menusub == 12)
@@ -6490,7 +7293,7 @@ void HandleUI(void)
 				fastcfg ? config_memory_fast_msg[((minimig_config.cpu & 0x23) != 0x23 && (minimig_config.cpu & 2)) ? 1 : 0][fastcfg] : "",
 				((minimig_config.memory >> 2) & 0x03) ? "+" : "",
 				((minimig_config.memory >> 2) & 0x03) ? config_memory_slow_msg[(minimig_config.memory >> 2) & 0x03] : "",
-				(minimig_config.memory & 0x40) ? " HRT" : ""
+				(minimig_config.memory & 0x40) ? ((minimig_get_extcfg() & MINIMIG_EXTCFG_AR) ? " AR" : " HRT") : ""
 			);
 
 			char *p = strrchr(minimig_config.kickstart, '/');
@@ -6591,7 +7394,7 @@ void HandleUI(void)
 		m = 0;
 		strcpy(s, " CPU      : ");
 		strcat(s, ((minimig_config.cpu & 0x23) == 0x23) ? "68EC020" : ((minimig_config.cpu & 0x23) == 0x22) ? "68EC030" : config_cpu_msg[minimig_config.cpu & 0x03]);
-		if ((minimig_config.cpu & 0x03) == 0x02) strcat(s, ((minimig_config.cpu & 0xc0) == 0x40) ? " 40MHz" : ((minimig_config.cpu & 0xc0) == 0x80) ? " 50MHz" : " Fast");
+		if ((minimig_config.cpu & 0x03) == 0x02 || (minimig_config.cpu & 0x23) == 0x03) strcat(s, ((minimig_config.cpu & 0xc0) == 0x40) ? " 40MHz" : ((minimig_config.cpu & 0xc0) == 0x80) ? " 50MHz" : " Max");
 		OsdWrite(m++, s, menusub == 0, 0);
 
 		OsdWrite(m++, "", 0, 0);
@@ -6631,8 +7434,10 @@ void HandleUI(void)
 			}
 		}
 		OsdWrite(m++, s, menusub == 6, 0);
-		strcpy(s, " HRTmon   : ");
-		strcat(s, (minimig_config.memory & 0x40) ? "Enabled" : "Disabled");
+		// the cartridge: HRTmon or the Action Replay (AR5, DeMoN v2)
+		strcpy(s, " Cartridge: ");
+		strcat(s, !(minimig_config.memory & 0x40) ? "Off" :
+			(minimig_get_extcfg() & MINIMIG_EXTCFG_AR) ? "Action Replay" : "HRTmon");
 		OsdWrite(m++, s, menusub == 7, 0);
 
 		OsdWrite(m++, "", 0, 0);
@@ -6658,17 +7463,18 @@ void HandleUI(void)
 		{
 			if (menusub == 0)
 			{
-				static const unsigned char cpu_steps[9] = { 0, 1, 0x23, 0x62, 0xa2, 0x22, 0x42, 0x82, 0x02 };
-				int step = ((minimig_config.cpu & 3) == 0) ? 0 :
-				           ((minimig_config.cpu & 3) == 1) ? 1 :
-				           ((minimig_config.cpu & 3) == 3) ? 2 :
-				           ((minimig_config.cpu & 0xe3) == 0x62) ? 3 :
-				           ((minimig_config.cpu & 0xe3) == 0xa2) ? 4 :
-				           ((minimig_config.cpu & 0x23) == 0x22) ? 5 :
-				           ((minimig_config.cpu & 0xc0) == 0x40) ? 6 :
-				           ((minimig_config.cpu & 0xc0) == 0x80) ? 7 : 8;
+				static const unsigned char cpu_steps[10] = { 0, 1, 0x23, 3, 0x62, 0xa2, 0x22, 0x42, 0x82, 0x02 };
+				int step = ((minimig_config.cpu & 3) == 0)       ? 0 :
+				           ((minimig_config.cpu & 3) == 1)       ? 1 :
+				           ((minimig_config.cpu & 0x23) == 0x23) ? 2 :
+				           ((minimig_config.cpu & 0x23) == 3)    ? 3 :
+				           ((minimig_config.cpu & 0xe3) == 0x62) ? 4 :
+				           ((minimig_config.cpu & 0xe3) == 0xa2) ? 5 :
+				           ((minimig_config.cpu & 0x23) == 0x22) ? 6 :
+				           ((minimig_config.cpu & 0xc0) == 0x40) ? 7 :
+				           ((minimig_config.cpu & 0xc0) == 0x80) ? 8 : 9;
 
-				step = (step + (minus ? 8 : 1)) % 9;
+				step = (step + (minus ? 9 : 1)) % 10;
 
 				menustate = MENU_MINIMIG_CHIPSET1;
 				minimig_config.cpu = (minimig_config.cpu & 0x1c) | cpu_steps[step];
@@ -6784,7 +7590,13 @@ void HandleUI(void)
 			}
 			else if (menusub == 7)
 			{
-				minimig_config.memory ^= 0x40;
+				// Off -> HRTmon -> Action Replay -> Off; kept in the config and
+				// sent to the core at the next reset, with the cartridge's image
+				int c = !(minimig_config.memory & 0x40) ? 0 : (minimig_get_extcfg() & MINIMIG_EXTCFG_AR) ? 2 : 1;
+				c = (c + (minus ? 2 : 1)) % 3;
+				minimig_config.memory = (minimig_config.memory & ~0x40) | (c ? 0x40 : 0);
+				if (c == 2) minimig_config.ext_cfg2 |= MINIMIG_EXTCFG_AR >> 16;
+				else minimig_config.ext_cfg2 &= ~(MINIMIG_EXTCFG_AR >> 16);
 				menustate = MENU_MINIMIG_CHIPSET1;
 			}
 			else if (menusub == 9)
@@ -6849,7 +7661,7 @@ void HandleUI(void)
 			m = 0;
 			if (!menusub) firstmenu = 0;
 			adjvisible = 0;
-			menumask = 0x4010;
+			menumask = 0x8020;
 
 			MenuWrite(m++, "", 0, 0);
 
@@ -6863,6 +7675,8 @@ void HandleUI(void)
 
 				menumask |= 4;
 				if (cdtv_on) menumask |= 8;
+
+				if (cd32_on || cdtv_on) menumask |= 0x10;
 
 				strcpy(s, " CD32 drive       : ");
 				strcat(s, cd32_on ? "Enabled" : "Disabled");
@@ -6902,28 +7716,36 @@ void HandleUI(void)
 					MenuWrite(m++, s, cdtv_on ? (menusub == 3) : 0, !cdtv_on);
 				}
 
+				if (cd32_on || cdtv_on)
+				{
+					MenuWrite(m++);
+					strcpy(s, " CD read speed    : ");
+					strcat(s, config_cdspeed_msg[(minimig_get_extcfg() >> 21) & 3]);
+					MenuWrite(m++, s, menusub == 4, 0);
+				}
+
 				MenuWrite(m++);
 			}
 			else
 			{
-				if (!menusub) menusub = 4;
+				if (!menusub) menusub = 5;
 			}
 
 			int ide_on = (minimig_config.ide_cfg & 1) ? 1 : 0;
-			if (ide_on)  menumask |= 0x1560;
+			if (ide_on)  menumask |= 0x2AC0;
 
 			strcpy(s, " IDE A600/A1200   : ");
 			strcat(s, ide_on ? "Enabled" : "Disabled");
-			MenuWrite(m++, s, menusub == 4, 0);
+			MenuWrite(m++, s, menusub == 5, 0);
 
 			if (ide_on)
 			{
 				strcpy(s, " Fast-IDE (68020) : ");
 				strcat(s, (minimig_config.ide_cfg & 0x20) ? "Off" : "On ");
-				MenuWrite(m++, s, menusub == 5, !ide_on || !(minimig_config.cpu & 2));
-				if (!(minimig_config.cpu & 2)) menumask &= ~0x20;
+				MenuWrite(m++, s, menusub == 6, !ide_on || !(minimig_config.cpu & 2));
+				if (!(minimig_config.cpu & 2)) menumask &= ~0x40;
 
-				uint n = 6, t = 0x80;
+				uint n = 7, t = 0x100;
 				for (uint i = 0; i < 4; i++)
 				{
 					strcpy(s, (i & 2) ? " \x1bSec. " : " \x1bPri. ");
@@ -6951,7 +7773,7 @@ void HandleUI(void)
 			}
 
 			while (m - firstmenu < OsdGetSize() - 1) MenuWrite(m++);
-			MenuWrite(m++, STD_BACK, menusub == 14, 0);
+			MenuWrite(m++, STD_BACK, menusub == 15, 0);
 
 			menustate = MENU_MINIMIG_DISK2;
 
@@ -7015,7 +7837,18 @@ void HandleUI(void)
 					else if (recent_init(502)) menustate = MENU_RECENT1;
 				}
 			}
-			else if (menusub == 4)
+			else if (menusub == 4 && (minimig_config.cd32_drive.cfg || minimig_config.cdtv_drive.cfg))
+			{
+				if (select || minus || plus)
+				{
+					int mode = (minimig_get_extcfg() >> 21) & 3;
+					if (minus) mode = (mode <= 0) ? 3 : (mode - 1);
+					else mode = (mode >= 3) ? 0 : (mode + 1);
+					minimig_set_extcfg((minimig_get_extcfg() & ~0x600000) | (mode << 21));
+					menustate = MENU_MINIMIG_DISK1;
+				}
+			}
+			else if (menusub == 5)
 			{
 				if (select || minus || plus)
 				{
@@ -7023,7 +7856,7 @@ void HandleUI(void)
 					menustate = MENU_MINIMIG_DISK1;
 				}
 			}
-			else if (menusub == 5)
+			else if (menusub == 6)
 			{
 				if (select)
 				{
@@ -7031,13 +7864,13 @@ void HandleUI(void)
 					menustate = MENU_MINIMIG_DISK1;
 				}
 			}
-			else if (menusub < 14)
+			else if (menusub < 15)
 			{
-				if (!(menusub & 1))
+				if (menusub & 1)
 				{
 					if (select || minus || plus)
 					{
-						int idx = (menusub - 6) / 2;
+						int idx = (menusub - 7) / 2;
 						if (minus)
 						{
 							if (!minimig_config.hardfile[idx].cfg) minimig_config.hardfile[idx].cfg = 2;
@@ -7056,7 +7889,7 @@ void HandleUI(void)
 					fs_Options = SCANO_DIR | SCANO_UMOUNT;
 					fs_MenuSelect = MENU_MINIMIG_HDFFILE_SELECTED;
 					fs_MenuCancel = MENU_MINIMIG_DISK1;
-					int idx = (menusub - 7) / 2;
+					int idx = (menusub - 8) / 2;
 					strcpy(fs_pFileExt, (minimig_config.hardfile[idx].cfg == 2) ? "ISOCUECHDIMG" : "HDFVHDIMGDSK");
 					if (select)
 					{
@@ -7066,7 +7899,7 @@ void HandleUI(void)
 					else if (recent_init(500)) menustate = MENU_RECENT1;
 				}
 			}
-			else if (menusub == 14 && select) // return to previous menu
+			else if (menusub == 15 && select) // return to previous menu
 			{
 				firstmenu = 0;
 				menustate = MENU_MINIMIG_MAIN1;
@@ -7088,9 +7921,9 @@ void HandleUI(void)
 
 	case MENU_MINIMIG_HDFFILE_SELECTED:
 		{
-			memcpy(Selected_S[(menusub - 7) / 2], selPath, sizeof(Selected_S[(menusub - 2) / 2]));
+			memcpy(Selected_S[(menusub - 8) / 2], selPath, sizeof(Selected_S[(menusub - 2) / 2]));
 			recent_update(SelectedDir, selPath, SelectedLabel, 500);
-			int num = (menusub - 7) / 2;
+			int num = (menusub - 8) / 2;
 			uint len = strlen(selPath);
 			if (len > sizeof(minimig_config.hardfile[num].filename) - 1) len = sizeof(minimig_config.hardfile[num].filename) - 1;
 			if(len) memcpy(minimig_config.hardfile[num].filename, selPath, len);
@@ -7387,7 +8220,7 @@ void HandleUI(void)
 
 		m = 0;
 		OsdSetTitle("System Settings", OSD_ARROW_LEFT);
-		menumask = 0x7F;
+		menumask = (1 << (MENU_SYSTEM_SUB_EXIT + 1)) - 1;
 
 		OsdWrite(m++);
 		sprintf(s, "       MiSTer v%s", version + 5);
@@ -7436,19 +8269,21 @@ void HandleUI(void)
 			}
 		}
 		OsdWrite(m++, "");
-		OsdWrite(m++, " Remap keyboard            \x16", menusub == 1);
-		OsdWrite(m++, " Define joystick buttons   \x16", menusub == 2);
-		OsdWrite(m++, " Scripts                   \x16", menusub == 3);
-		OsdWrite(m++, " Help                      \x16", menusub == 4);
+		OsdWrite(m++, " Remap keyboard            \x16", menusub == MENU_SYSTEM_SUB_KBDMAP);
+		OsdWrite(m++, " Define joypad buttons     \x16", menusub == MENU_SYSTEM_SUB_JOYPAD_MAP);
+		OsdWrite(m++, " Define mouse buttons      \x16", menusub == MENU_SYSTEM_SUB_MOUSE_MAP);
+		OsdWrite(m++, " Reset joypad/mouse buttons", menusub == MENU_SYSTEM_SUB_JOYPAD_RESET);
+		OsdWrite(m++, " Scripts                   \x16", menusub == MENU_SYSTEM_SUB_SCRIPTS);
+		OsdWrite(m++, " Help                      \x16", menusub == MENU_SYSTEM_SUB_HELP);
 		OsdWrite(m++, "");
 		cr = m;
-		OsdWrite(m++, " Reboot (hold \x16 cold reboot)", menusub == 5);
+		OsdWrite(m++, " Reboot (hold \x16 cold reboot)", menusub == MENU_SYSTEM_SUB_REBOOT);
 		sysinfo_timer = 0;
 
 		reboot_req = 0;
 
 		while(m < OsdGetSize()-1) OsdWrite(m++, "");
-		OsdWrite(15, STD_EXIT, menusub == 6);
+		OsdWrite(15, STD_EXIT, menusub == MENU_SYSTEM_SUB_EXIT);
 		menustate = MENU_SYSTEM2;
 		break;
 
@@ -7466,17 +8301,30 @@ void HandleUI(void)
 				if (getStorage(1) || isUSBMounted()) setStorage(!getStorage(1));
 				break;
 
-			case 1:
+			case MENU_SYSTEM_SUB_KBDMAP:
 				start_map_setting(0);
 				menustate = MENU_KBDMAP;
 				menusub = 0;
 				break;
 
-			case 2:
+			case MENU_SYSTEM_SUB_JOYPAD_MAP:
+				set_menu_mouse_map(0);
 				menustate = MENU_JOYSYSMAP;
 				break;
 
-			case 3:
+			case MENU_SYSTEM_SUB_MOUSE_MAP:
+				set_menu_mouse_map(1);
+				menustate = MENU_JOYSYSMAP;
+				break;
+
+			case MENU_SYSTEM_SUB_JOYPAD_RESET:
+				set_menu_mouse_map(0);
+				start_map_setting(SYS_MAP_GAMEPAD_BUTTON_COUNT + 4);
+				menustate = MENU_JOYPICK;
+				menusub = 0;
+				break;
+
+			case MENU_SYSTEM_SUB_SCRIPTS:
 				{
 					uint8_t confirm[32] = {};
 					int match = 0;
@@ -7503,13 +8351,13 @@ void HandleUI(void)
 				}
 				break;
 
-			case 4:
+			case MENU_SYSTEM_SUB_HELP:
 				strcpy(Selected_tmp, DOCS_DIR);
 				FileCreatePath(Selected_tmp);
 				SelectFile(Selected_tmp, "PDFTXTMD ", SCANO_DIR | SCANO_TXT, MENU_DOC_FILE_SELECTED, MENU_NONE1);
 				break;
 
-			case 5:
+			case MENU_SYSTEM_SUB_REBOOT:
 				{
 					reboot_req = 1;
 
@@ -7522,7 +8370,7 @@ void HandleUI(void)
 				}
 				break;
 
-			case 6:
+			case MENU_SYSTEM_SUB_EXIT:
 				menustate = MENU_NONE1;
 				break;
 			}
@@ -7532,31 +8380,44 @@ void HandleUI(void)
 			menustate = MENU_MISC1;
 		}
 
-		if (!hold_cnt && reboot_req) fpga_load_rbf("menu.rbf");
+		if (!hold_cnt && reboot_req) fpga_load_rbf(0);
 		break;
 
 	case MENU_JOYSYSMAP:
-		strcpy(joy_bnames[SYS_BTN_A - DPAD_NAMES], "A");
-		strcpy(joy_bnames[SYS_BTN_B - DPAD_NAMES], "B");
-		strcpy(joy_bnames[SYS_BTN_X - DPAD_NAMES], "X");
-		strcpy(joy_bnames[SYS_BTN_Y - DPAD_NAMES], "Y");
-		strcpy(joy_bnames[SYS_BTN_L - DPAD_NAMES], "L");
-		strcpy(joy_bnames[SYS_BTN_R - DPAD_NAMES], "R");
-		strcpy(joy_bnames[SYS_BTN_SELECT - DPAD_NAMES], "Select");
-		strcpy(joy_bnames[SYS_BTN_START - DPAD_NAMES], "Start");
-		strcpy(joy_bnames[SYS_MS_RIGHT - DPAD_NAMES], "Mouse Move RIGHT");
-		strcpy(joy_bnames[SYS_MS_LEFT - DPAD_NAMES], "Mouse Move LEFT");
-		strcpy(joy_bnames[SYS_MS_DOWN - DPAD_NAMES], "Mouse Move DOWN");
-		strcpy(joy_bnames[SYS_MS_UP - DPAD_NAMES], "Mouse Move UP");
-		strcpy(joy_bnames[SYS_MS_BTN_L - DPAD_NAMES], "Mouse Btn Left");
-		strcpy(joy_bnames[SYS_MS_BTN_R - DPAD_NAMES], "Mouse Btn Right");
-		strcpy(joy_bnames[SYS_MS_BTN_M - DPAD_NAMES], "Mouse Btn Middle");
-		strcpy(joy_bnames[SYS_MS_BTN_EMU - DPAD_NAMES], "Mouse Emu/Sniper");
-		strcpy(joy_bnames[SYS_BTN_OSD_KTGL - DPAD_NAMES], "Menu");
-		strcpy(joy_bnames[SYS_BTN_CNT_OK - DPAD_NAMES], "Menu: OK");
-		strcpy(joy_bnames[SYS_BTN_CNT_ESC - DPAD_NAMES], "Menu: Back");
-		joy_bcount = 20 + 1; //buttons + OSD/KTGL button
-		start_map_setting(joy_bcount + 6); // + dpad + Analog X/Y
+		memset(joy_bnames, 0, sizeof(joy_bnames));
+		if (get_menu_mouse_map())
+		{
+			strcpy(joy_bnames[0], "Mouse Move RIGHT");
+			strcpy(joy_bnames[1], "Mouse Move LEFT");
+			strcpy(joy_bnames[2], "Mouse Move DOWN");
+			strcpy(joy_bnames[3], "Mouse Move UP");
+			strcpy(joy_bnames[4], "Mouse Btn Left");
+			strcpy(joy_bnames[5], "Mouse Btn Right");
+			strcpy(joy_bnames[6], "Mouse Btn Middle");
+			strcpy(joy_bnames[7], "Mouse Emu/Sniper");
+			joy_bcount = 8;
+			start_map_setting(joy_bcount + 4);
+		}
+		else
+		{
+			strcpy(joy_bnames[SYS_BTN_A - DPAD_NAMES], "A");
+			strcpy(joy_bnames[SYS_BTN_B - DPAD_NAMES], "B");
+			strcpy(joy_bnames[SYS_BTN_X - DPAD_NAMES], "X");
+			strcpy(joy_bnames[SYS_BTN_Y - DPAD_NAMES], "Y");
+			strcpy(joy_bnames[SYS_BTN_L - DPAD_NAMES], "L");
+			strcpy(joy_bnames[SYS_BTN_R - DPAD_NAMES], "R");
+			strcpy(joy_bnames[SYS_MAP_BTN_L2 - DPAD_NAMES], "L2");
+			strcpy(joy_bnames[SYS_MAP_BTN_L2 - DPAD_NAMES + 1], "R2");
+			strcpy(joy_bnames[SYS_MAP_BTN_L2 - DPAD_NAMES + 2], "L3");
+			strcpy(joy_bnames[SYS_MAP_BTN_L2 - DPAD_NAMES + 3], "R3");
+			strcpy(joy_bnames[SYS_MAP_BTN_SELECT - DPAD_NAMES], "Select");
+			strcpy(joy_bnames[SYS_MAP_BTN_SELECT - DPAD_NAMES + 1], "Start");
+			strcpy(joy_bnames[SYS_MAP_POS_OSD - DPAD_NAMES], "Menu");
+			strcpy(joy_bnames[SYS_MAP_POS_OSD - DPAD_NAMES + 1], "Menu: OK");
+			strcpy(joy_bnames[SYS_MAP_POS_OSD - DPAD_NAMES + 2], "Menu: Back");
+			joy_bcount = SYS_MAP_GAMEPAD_BUTTON_COUNT;
+			start_map_setting(joy_bcount + 4); // + dpad
+		}
 		menustate = MENU_JOYDIGMAP;
 		menusub = 0;
 		break;
@@ -7708,7 +8569,7 @@ void HandleUI(void)
 				video_menu_bg(user_io_status_get("[3:1]"));
 				video_fb_enable(0);
 				menustate = MENU_SYSTEM1;
-				menusub = 3;
+				menusub = MENU_SYSTEM_SUB_SCRIPTS;
 				OsdClear();
 				OsdEnable(DISABLE_KEYBOARD);
 			}
@@ -7839,7 +8700,7 @@ void HandleUI(void)
 				else
 				{
 					menustate = MENU_SYSTEM1;
-					menusub = 3;
+					menusub = MENU_SYSTEM_SUB_SCRIPTS;
 				}
 			}
 		}
@@ -8700,6 +9561,20 @@ static char pchar[] = { 0x8C, 0x8E, 0x8F, 0x90, 0x91, 0x7F };
 #define PROGRESS_CNT    28
 #define PROGRESS_CHARS  (int)(sizeof(pchar)/sizeof(pchar[0]))
 #define PROGRESS_MAX    ((PROGRESS_CHARS*PROGRESS_CNT)-1)
+
+static void progress_boxes(char *out, int boxes, int value, int max)
+{
+	const int per_box = PROGRESS_CHARS - 1;
+	int steps = (int)(((int64_t)value * boxes * per_box) / max);
+	for (int i = 0; i < boxes; i++)
+	{
+		int n = steps - i * per_box;
+		if (n < 0) n = 0;
+		if (n > per_box) n = per_box;
+		out[i] = pchar[n];
+	}
+	out[boxes] = 0;
+}
 
 void ProgressMessage(const char* title, const char* text, int current, int max)
 {
