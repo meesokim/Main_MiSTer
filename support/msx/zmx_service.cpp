@@ -140,6 +140,11 @@ static int zmx_service_rom_transfer_cb(const unsigned char *data, unsigned int s
 
 static int zmx_service_mv2_frame_cb(const unsigned char *vram_12k, int page, const short *pcm_stereo, int pcm_samples)
 {
+	static int mv2_log_cnt = 0;
+	if (mv2_log_cnt < 5) {
+		zmx_boot_log("[MV2_FRAME #%d] page=%d pcm_samples=%d poll_open=%d\n", mv2_log_cnt, page, pcm_samples, zmx_poll_session_open);
+		mv2_log_cnt++;
+	}
 	if (!vram_12k) return -1;
 
 	if (zmx_poll_session_open) {
