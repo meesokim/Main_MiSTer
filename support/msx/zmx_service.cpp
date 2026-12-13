@@ -4,6 +4,7 @@
 //============================================================================
 
 #include <stdio.h>
+#include <stdarg.h>
 #include <string.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -54,8 +55,27 @@ static zmx_set_mv2_callbacks_fn p_zmx_set_mv2_callbacks = NULL;
 static int zmx_active = 0;
 static int zmx_poll_session_open = 0;
 
+static FILE *zmx_boot_fp = NULL;
+static int zmx_boot_rd_cnt = 0;
+static int zmx_boot_wr_cnt = 0;
+
+static void zmx_boot_log(const char *fmt, ...)
+{
+	if (!zmx_boot_fp) {
+		zmx_boot_fp = fopen("/tmp/zmx_boot.log", "w");
+	}
+	if (zmx_boot_fp) {
+		va_list ap;
+		va_start(ap, fmt);
+		vfprintf(zmx_boot_fp, fmt, ap);
+		va_end(ap);
+		fflush(zmx_boot_fp);
+	}
+}
+
 static int zmx_service_rom_transfer_cb(const unsigned char *data, unsigned int size, int mapper_type, int slot)
 {
+	zmx_boot_log("[ROM_XFER] size=%u mapper=%d slot=0x%02X poll_open=%d\n", size, mapper_type, slot & 0xFF, zmx_poll_session_open);
 	if (!data || size == 0) return -1;
 
 	// If invoked from inside msxwrite/msxread during a CMD_ZMX_POLL SPI session,
@@ -77,6 +97,7 @@ static int zmx_service_rom_transfer_cb(const unsigned char *data, unsigned int s
 
 	EnableIO();
 	spi_uio_cmd_cont(CMD_ZMX_ROM_DATA);
+	uint16_t max_fifo = 0;
 	for (unsigned int i = 0; i < size; i += 2) {
 		uint16_t word = data[i];
 		if (i + 1 < size) {
@@ -84,8 +105,12 @@ static int zmx_service_rom_transfer_cb(const unsigned char *data, unsigned int s
 		} else {
 			word |= 0xFF00;
 		}
-		spi_w(word);
-		for (volatile int d = 0; d < 80; d++) asm volatile("");
+		uint16_t st = spi_w(word);
+		if ((st & 0xC000) == 0x8000) {
+			uint16_t fcnt = st & 0x3FFF;
+			if (fcnt > max_fifo) max_fifo = fcnt;
+			if (fcnt > 4096) usleep(500);
+		}
 	}
 	DisableIO();
 
@@ -94,7 +119,8 @@ static int zmx_service_rom_transfer_cb(const unsigned char *data, unsigned int s
 	spi_w(0);
 	DisableIO();
 
-	printf("[ZMX] Hardware ROM transfer complete (%u bytes).\n", size);
+	zmx_boot_log("[ROM_XFER_DONE] size=%u max_fifo=%u\n", size, max_fifo);
+	printf("[ZMX] Hardware ROM transfer complete (%u bytes, max_fifo=%u).\n", size, max_fifo);
 	return 0;
 }
 
@@ -353,6 +379,9 @@ void zmx_service_poll()
 		uint8_t core_reset = (status >> 7) & 0x01;
 		if (core_reset) {
 			printf("[ZMX] Core RESET detected from FPGA, resetting zmxdrive\n");
+			zmx_boot_log("[RESET] core_reset=1 total_tx=%lu\n", total_tx);
+			zmx_boot_rd_cnt = 0;
+			zmx_boot_wr_cnt = 0;
 			if (p_zmx_reset) p_zmx_reset();
 		}
 
@@ -380,6 +409,10 @@ void zmx_service_poll()
 			// Read write data from FPGA
 			uint16_t wdata_word = fpga_spi_read16_fast();
 			wdata = wdata_word & 0xFF;
+			if (zmx_boot_wr_cnt < 64) {
+				zmx_boot_log("[WR #%lu] cmd=0x%02X addr=0x%04X wdata=0x%02X\n", total_tx, cmd, addr, wdata);
+				zmx_boot_wr_cnt++;
+			}
 			zmx_poll_session_open = 1;
 			p_zmx_msxwrite(cmd, addr, wdata);
 
@@ -395,6 +428,10 @@ void zmx_service_poll()
 			// Memory Read (RD_SLTSL1, RD_SLTSL2) or IO Read (RD_IO)
 			zmx_poll_session_open = 1;
 			rdata = p_zmx_msxread(cmd, addr);
+			if (zmx_boot_rd_cnt < 64) {
+				zmx_boot_log("[RD #%lu] cmd=0x%02X addr=0x%04X -> rdata=0x%02X\n", total_tx, cmd, addr, rdata);
+				zmx_boot_rd_cnt++;
+			}
 
 			if (zmx_poll_session_open) {
 				// Send rdata back to FPGA immediately -> latches data & releases CPU WAIT!
