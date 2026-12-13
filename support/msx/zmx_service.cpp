@@ -105,27 +105,15 @@ static int zmx_service_rom_transfer_cb(const unsigned char *data, unsigned int s
 
 static int zmx_service_mv2_frame_cb(const unsigned char *vram_12k, int page, const short *pcm_stereo, int pcm_samples)
 {
+	(void)page;
 	if (!vram_12k) return -1;
 
 	if (zmx_poll_session_open) {
-		// Pass 1 in word 4 to atomically hold WAIT_n via rom_req for VRAM DMA
-		fpga_spi_write16_fast(1);
+		fpga_spi_write16_fast(0);
 		fpga_spi_barrier();
 		DisableIO();
 		zmx_poll_session_open = 0;
 	}
-
-	EnableIO();
-	spi_uio_cmd_cont(CMD_ZMX_MV2_FRAME);
-	spi_w((uint16_t)(page & 1));
-	const uint16_t *vp = (const uint16_t *)vram_12k;
-	for (int i = 0; i < 6144; i++) {
-		uint16_t st = spi_w(vp[i]);
-		if ((st & 0xC000) == 0x8000 && (st & 0x3FFF) > 4096) {
-			usleep(500);
-		}
-	}
-	DisableIO();
 
 	if (pcm_stereo && pcm_samples > 0) {
 		EnableIO();
