@@ -118,20 +118,13 @@ static int zmx_service_mv2_frame_cb(const unsigned char *vram_12k, int page, con
 	EnableIO();
 	spi_uio_cmd_cont(CMD_ZMX_MV2_FRAME);
 	spi_w((uint16_t)(page & 1));
-	const uint16_t *vp = (const uint16_t *)vram_12k;
-	for (int i = 0; i < 6160; i++) {
-		spi_w(vp[i]);
-	}
+	fpga_spi_fast_block_write((const uint16_t *)vram_12k, 6160);
 	DisableIO();
 
 	if (pcm_stereo && pcm_samples > 0) {
 		EnableIO();
 		spi_uio_cmd_cont(CMD_ZMX_MV2_AUDIO);
-		int nwords = pcm_samples * 2;
-		const uint16_t *p = (const uint16_t *)pcm_stereo;
-		for (int i = 0; i < nwords; i++) {
-			spi_w(p[i]);
-		}
+		fpga_spi_fast_block_write((const uint16_t *)pcm_stereo, (uint32_t)(pcm_samples * 2));
 		DisableIO();
 	}
 
