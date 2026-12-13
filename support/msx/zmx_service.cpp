@@ -115,14 +115,16 @@ static int zmx_service_mv2_frame_cb(const unsigned char *vram_12k, int page, con
 	}
 
 	// Stream 12,320 bytes (6160 words: 12KB VRAM + 30-byte palette) into FPGA 16KB M10K BRAM
-	// Use spi_w() so every word is hardware-handshaked via SSPI_ACK with zero drift.
+	// Use fpga_spi_write16_fast with ~50ns pacing (>2 clk_sys cycles) for zero drift and ~3ms transfer.
 	EnableIO();
 	spi_uio_cmd_cont(CMD_ZMX_MV2_FRAME);
 	spi_w((uint16_t)(page & 1));
 	const uint16_t *vp = (const uint16_t *)vram_12k;
 	for (int i = 0; i < 6160; i++) {
-		spi_w(vp[i]);
+		fpga_spi_write16_fast(vp[i]);
+		for (volatile int d = 0; d < 4; d++) asm volatile("");
 	}
+	fpga_spi_barrier();
 	DisableIO();
 
 	if (pcm_stereo && pcm_samples > 0) {
@@ -131,8 +133,10 @@ static int zmx_service_mv2_frame_cb(const unsigned char *vram_12k, int page, con
 		int nwords = pcm_samples * 2;
 		const uint16_t *p = (const uint16_t *)pcm_stereo;
 		for (int i = 0; i < nwords; i++) {
-			spi_w(p[i]);
+			fpga_spi_write16_fast(p[i]);
+			for (volatile int d = 0; d < 4; d++) asm volatile("");
 		}
+		fpga_spi_barrier();
 		DisableIO();
 	}
 
