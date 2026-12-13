@@ -19,14 +19,17 @@
 typedef int (*RomTransferCallback)(const unsigned char *data, unsigned int size, int mapper_type, int slot);
 typedef int (*Mv2FrameCallback)(const unsigned char *vram_12k, int page, const short *pcm_stereo, int pcm_samples);
 typedef void (*Mv2StopCallback)(void);
+typedef void (*Mv2SwapCallback)(int bank);
 typedef void (*zmx_init_fn)(char *path);
 typedef unsigned char (*zmx_msxread_fn)(int cmd, unsigned short addr);
 typedef void (*zmx_msxwrite_fn)(int cmd, unsigned short addr, unsigned char value);
 typedef void (*zmx_reset_fn)(void);
+typedef void (*zmx_idle_fn)(void);
 typedef int (*zmx_mount_rom_fn)(const char *filepath);
 typedef void (*zmx_umount_rom_fn)(void);
 typedef void (*zmx_set_rom_transfer_callback_fn)(RomTransferCallback cb);
 typedef void (*zmx_set_mv2_callbacks_fn)(Mv2FrameCallback frame_cb, Mv2StopCallback stop_cb);
+typedef void (*zmx_set_mv2_swap_callback_fn)(Mv2SwapCallback swap_cb);
 
 static void *zmx_dl_handle = NULL;
 static int zmx_plugin_missing = 0;
@@ -34,10 +37,12 @@ static zmx_init_fn p_zmx_init = NULL;
 static zmx_msxread_fn p_zmx_msxread = NULL;
 static zmx_msxwrite_fn p_zmx_msxwrite = NULL;
 static zmx_reset_fn p_zmx_reset = NULL;
+static zmx_idle_fn p_zmx_idle = NULL;
 static zmx_mount_rom_fn p_zmx_mount_rom = NULL;
 static zmx_umount_rom_fn p_zmx_umount_rom = NULL;
 static zmx_set_rom_transfer_callback_fn p_zmx_set_rom_transfer_callback = NULL;
 static zmx_set_mv2_callbacks_fn p_zmx_set_mv2_callbacks = NULL;
+static zmx_set_mv2_swap_callback_fn p_zmx_set_mv2_swap_callback = NULL;
 
 // SPI command IDs matching rtl/peripheral/zmx_bridge.sv
 #define CMD_ZMX_POLL        0x68
@@ -50,6 +55,7 @@ static zmx_set_mv2_callbacks_fn p_zmx_set_mv2_callbacks = NULL;
 #define CMD_ZMX_MV2_FRAME   0x7C
 #define CMD_ZMX_MV2_AUDIO   0x7D
 #define CMD_ZMX_MV2_STOP    0x7E
+#define CMD_ZMX_MV2_SWAP    0x7F
 
 static int zmx_active = 0;
 static int zmx_poll_session_open = 0;
@@ -156,6 +162,20 @@ static void zmx_service_mv2_stop_cb(void)
 	DisableIO();
 }
 
+static void zmx_service_mv2_swap_cb(int bank)
+{
+	if (zmx_poll_session_open) {
+		fpga_spi_write16_fast(0);
+		fpga_spi_barrier();
+		DisableIO();
+		zmx_poll_session_open = 0;
+	}
+	EnableIO();
+	spi_uio_cmd_cont(CMD_ZMX_MV2_SWAP);
+	spi_w((uint16_t)(bank & 1));
+	DisableIO();
+}
+
 static int zmx_load_plugin()
 {
 	if (zmx_dl_handle) return 1;
@@ -181,10 +201,12 @@ static int zmx_load_plugin()
 		p_zmx_msxread    = (zmx_msxread_fn)dlsym(h, "msxread");
 		p_zmx_msxwrite   = (zmx_msxwrite_fn)dlsym(h, "msxwrite");
 		p_zmx_reset      = (zmx_reset_fn)dlsym(h, "reset");
+		p_zmx_idle       = (zmx_idle_fn)dlsym(h, "zmx_plugin_idle");
 		p_zmx_mount_rom  = (zmx_mount_rom_fn)dlsym(h, "zmx_mount_rom");
 		p_zmx_umount_rom = (zmx_umount_rom_fn)dlsym(h, "zmx_umount_rom");
 		p_zmx_set_rom_transfer_callback = (zmx_set_rom_transfer_callback_fn)dlsym(h, "zmx_set_rom_transfer_callback");
 		p_zmx_set_mv2_callbacks = (zmx_set_mv2_callbacks_fn)dlsym(h, "zmx_set_mv2_callbacks");
+		p_zmx_set_mv2_swap_callback = (zmx_set_mv2_swap_callback_fn)dlsym(h, "zmx_set_mv2_swap_callback");
 
 		if (!p_zmx_init || !p_zmx_msxread || !p_zmx_msxwrite || !p_zmx_reset) {
 			printf("[ZMX] Missing required symbols in %s\n", search_paths[i]);
@@ -262,6 +284,9 @@ void zmx_service_init(const char *rom_path)
 	}
 	if (p_zmx_set_mv2_callbacks) {
 		p_zmx_set_mv2_callbacks(zmx_service_mv2_frame_cb, zmx_service_mv2_stop_cb);
+	}
+	if (p_zmx_set_mv2_swap_callback) {
+		p_zmx_set_mv2_swap_callback(zmx_service_mv2_swap_cb);
 	}
 	p_zmx_init(path);
 	zmx_active = 1;
@@ -450,6 +475,11 @@ void zmx_service_poll()
 			last_slot_wdata = wdata;
 			last_slot_rdata = rdata;
 		}
+	}
+
+	// Run background/idle prefetch (e.g. MV2 next frame read+decode+SPI into inactive FPGA bank)
+	if (p_zmx_idle) {
+		p_zmx_idle();
 	}
 }
 
