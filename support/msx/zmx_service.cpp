@@ -122,7 +122,7 @@ static int zmx_service_mv2_frame_cb(const unsigned char *vram_12k, int page, con
 	const uint16_t *vp = (const uint16_t *)vram_12k;
 	for (int i = 0; i < 6160; i++) {
 		fpga_spi_write16_fast(vp[i]);
-		for (volatile int d = 0; d < 4; d++) asm volatile("");
+		for (volatile int d = 0; d < 6; d++) asm volatile("");
 	}
 	fpga_spi_barrier();
 	DisableIO();
@@ -134,7 +134,7 @@ static int zmx_service_mv2_frame_cb(const unsigned char *vram_12k, int page, con
 		const uint16_t *p = (const uint16_t *)pcm_stereo;
 		for (int i = 0; i < nwords; i++) {
 			fpga_spi_write16_fast(p[i]);
-			for (volatile int d = 0; d < 4; d++) asm volatile("");
+			for (volatile int d = 0; d < 6; d++) asm volatile("");
 		}
 		fpga_spi_barrier();
 		DisableIO();
