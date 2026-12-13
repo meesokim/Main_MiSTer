@@ -105,7 +105,6 @@ static int zmx_service_rom_transfer_cb(const unsigned char *data, unsigned int s
 
 static int zmx_service_mv2_frame_cb(const unsigned char *vram_12k, int page, const short *pcm_stereo, int pcm_samples)
 {
-	(void)page;
 	if (!vram_12k) return -1;
 
 	if (zmx_poll_session_open) {
@@ -114,6 +113,16 @@ static int zmx_service_mv2_frame_cb(const unsigned char *vram_12k, int page, con
 		DisableIO();
 		zmx_poll_session_open = 0;
 	}
+
+	// Stream 12,320 bytes (6160 words: 12KB VRAM + 30-byte palette) into FPGA 16KB M10K BRAM
+	EnableIO();
+	spi_uio_cmd_cont(CMD_ZMX_MV2_FRAME);
+	spi_w((uint16_t)(page & 1));
+	const uint16_t *vp = (const uint16_t *)vram_12k;
+	for (int i = 0; i < 6160; i++) {
+		spi_w(vp[i]);
+	}
+	DisableIO();
 
 	if (pcm_stereo && pcm_samples > 0) {
 		EnableIO();
