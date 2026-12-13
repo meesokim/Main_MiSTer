@@ -1,6 +1,8 @@
 #ifndef ZMX_SERVICE_H
 #define ZMX_SERVICE_H
 
+#include "msx.h"
+
 #include <stdint.h>
 
 #ifdef __cplusplus
