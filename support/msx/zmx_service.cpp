@@ -341,7 +341,7 @@ void zmx_service_poll()
 	int tx_count = 0;
 	int idle_count = 0;
 
-	while (tx_count < 256 && idle_count < 4) {
+	while (tx_count < 2048 && idle_count < 4) {
 		total_polls++;
 
 		// 1. Single SPI session start: Poll FPGA for pending transaction
