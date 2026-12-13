@@ -62,7 +62,7 @@ static int zmx_boot_wr_cnt = 0;
 static void zmx_boot_log(const char *fmt, ...)
 {
 	if (!zmx_boot_fp) {
-		zmx_boot_fp = fopen("/tmp/zmx_boot.log", "w");
+		zmx_boot_fp = fopen("/tmp/zmx_boot.log", "a");
 	}
 	if (zmx_boot_fp) {
 		va_list ap;
@@ -77,6 +77,20 @@ static int zmx_service_rom_transfer_cb(const unsigned char *data, unsigned int s
 {
 	zmx_boot_log("[ROM_XFER] size=%u mapper=%d slot=0x%02X poll_open=%d\n", size, mapper_type, slot & 0xFF, zmx_poll_session_open);
 	if (!data || size == 0) return -1;
+	if (size >= 16) {
+		zmx_boot_log("  @0000: %02X %02X %02X %02X %02X %02X %02X %02X\n",
+			data[0], data[1], data[2], data[3], data[4], data[5], data[6], data[7]);
+	}
+	if (size >= 0x4008) {
+		zmx_boot_log("  @4000: %02X %02X %02X %02X %02X %02X %02X %02X\n",
+			data[0x4000], data[0x4001], data[0x4002], data[0x4003],
+			data[0x4004], data[0x4005], data[0x4006], data[0x4007]);
+	}
+	if (size >= 0x8008) {
+		zmx_boot_log("  @8000: %02X %02X %02X %02X %02X %02X %02X %02X\n",
+			data[0x8000], data[0x8001], data[0x8002], data[0x8003],
+			data[0x8004], data[0x8005], data[0x8006], data[0x8007]);
+	}
 
 	// If invoked from inside msxwrite/msxread during a CMD_ZMX_POLL SPI session,
 	// finish and close the open poll session first so byte_cnt resets to 0 on FPGA.
@@ -347,7 +361,8 @@ void zmx_service_poll()
 
 	// Check status periodically every ~512 polls (~20-50ms) to avoid overhead
 	if ((++poll_tick & 0x1FF) == 0) {
-		zmx_enabled = user_io_status_get("[19:18]");
+		uint32_t bridge_opt = user_io_status_get("[19:18]");
+		zmx_enabled = (bridge_opt < 2) ? 1 : 0;
 		zmx_update_diagnostic_file(zmx_enabled);
 	}
 
@@ -503,13 +518,13 @@ int zmx_service_mount(const char *filepath)
 	if (p_zmx_reset) p_zmx_reset();
 
 	// Auto-enable ZMX Bridge to Slot 1 if disabled
-	uint32_t enabled = user_io_status_get("[19:18]");
-	if (enabled == 0) {
-		user_io_status_set("[19:18]", 1);
+	uint32_t bridge_opt = user_io_status_get("[19:18]");
+	if (bridge_opt >= 2) {
+		user_io_status_set("[19:18]", 0);
 		zmx_enabled = 1;
 		printf("[ZMX] Auto-enabled ZMX Bridge to Slot 1\n");
 	} else {
-		zmx_enabled = enabled;
+		zmx_enabled = 1;
 	}
 
 	// Reset slot transaction log for clean boot capture
