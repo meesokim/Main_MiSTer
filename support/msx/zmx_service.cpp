@@ -111,7 +111,7 @@ static int zmx_service_rom_transfer_cb(const unsigned char *data, unsigned int s
 
 static int zmx_service_mv2_frame_cb(const unsigned char *vram_12k, int page, const short *pcm_stereo, int pcm_samples)
 {
-	if (!vram_12k) return -1;
+	if (!vram_12k && (!pcm_stereo || pcm_samples <= 0)) return -1;
 
 	if (zmx_poll_session_open) {
 		fpga_spi_write16_fast(0);
