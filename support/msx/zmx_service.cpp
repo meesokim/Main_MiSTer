@@ -122,16 +122,18 @@ static int zmx_service_mv2_frame_cb(const unsigned char *vram_12k, int page, con
 
 	// Stream 12,320 bytes (6160 words: 12KB VRAM + 30-byte palette) into FPGA 16KB M10K BRAM
 	// Use fpga_spi_write16_fast with ~50ns pacing (>2 clk_sys cycles) for zero drift and ~3ms transfer.
-	EnableIO();
-	spi_uio_cmd_cont(CMD_ZMX_MV2_FRAME);
-	spi_w((uint16_t)(page & 1));
-	const uint16_t *vp = (const uint16_t *)vram_12k;
-	for (int i = 0; i < 6160; i++) {
-		fpga_spi_write16_fast(vp[i]);
-		for (volatile int d = 0; d < 6; d++) asm volatile("");
+	if (vram_12k) {
+		EnableIO();
+		spi_uio_cmd_cont(CMD_ZMX_MV2_FRAME);
+		spi_w((uint16_t)(page & 1));
+		const uint16_t *vp = (const uint16_t *)vram_12k;
+		for (int i = 0; i < 6160; i++) {
+			fpga_spi_write16_fast(vp[i]);
+			for (volatile int d = 0; d < 6; d++) asm volatile("");
+		}
+		fpga_spi_barrier();
+		DisableIO();
 	}
-	fpga_spi_barrier();
-	DisableIO();
 
 	if (pcm_stereo && pcm_samples > 0) {
 		EnableIO();
