@@ -20,6 +20,7 @@ typedef int (*RomTransferCallback)(const unsigned char *data, unsigned int size,
 typedef int (*Mv2FrameCallback)(const unsigned char *vram_12k, int page, const short *pcm_stereo, int pcm_samples);
 typedef void (*Mv2StopCallback)(void);
 typedef void (*Mv2SwapCallback)(int bank);
+typedef int (*Mv2AudioLevelCallback)(void);
 typedef void (*zmx_init_fn)(char *path);
 typedef unsigned char (*zmx_msxread_fn)(int cmd, unsigned short addr);
 typedef void (*zmx_msxwrite_fn)(int cmd, unsigned short addr, unsigned char value);
@@ -30,6 +31,7 @@ typedef void (*zmx_umount_rom_fn)(void);
 typedef void (*zmx_set_rom_transfer_callback_fn)(RomTransferCallback cb);
 typedef void (*zmx_set_mv2_callbacks_fn)(Mv2FrameCallback frame_cb, Mv2StopCallback stop_cb);
 typedef void (*zmx_set_mv2_swap_callback_fn)(Mv2SwapCallback swap_cb);
+typedef void (*zmx_set_mv2_audio_level_callback_fn)(Mv2AudioLevelCallback level_cb);
 
 static void *zmx_dl_handle = NULL;
 static int zmx_plugin_missing = 0;
@@ -43,11 +45,13 @@ static zmx_umount_rom_fn p_zmx_umount_rom = NULL;
 static zmx_set_rom_transfer_callback_fn p_zmx_set_rom_transfer_callback = NULL;
 static zmx_set_mv2_callbacks_fn p_zmx_set_mv2_callbacks = NULL;
 static zmx_set_mv2_swap_callback_fn p_zmx_set_mv2_swap_callback = NULL;
+static zmx_set_mv2_audio_level_callback_fn p_zmx_set_mv2_audio_level_callback = NULL;
 
 // SPI command IDs matching rtl/peripheral/zmx_bridge.sv
 #define CMD_ZMX_POLL        0x68
 #define CMD_ZMX_ADDR        0x69
 #define CMD_ZMX_RESP        0x6A
+#define CMD_ZMX_MV2_STATUS  0x6B
 #define CMD_ZMX_ROM_START   0x78
 #define CMD_ZMX_ROM_DATA    0x79
 #define CMD_ZMX_ROM_END     0x7A
@@ -142,7 +146,7 @@ static int zmx_service_mv2_frame_cb(const unsigned char *vram_12k, int page, con
 		const uint16_t *p = (const uint16_t *)pcm_stereo;
 		for (int i = 0; i < nwords; i++) {
 			fpga_spi_write16_fast(p[i]);
-			for (volatile int d = 0; d < 6; d++) asm volatile("");
+			for (volatile int d = 0; d < 8; d++) asm volatile("");
 		}
 		fpga_spi_barrier();
 		DisableIO();
@@ -178,6 +182,21 @@ static void zmx_service_mv2_swap_cb(int bank)
 	DisableIO();
 }
 
+static int zmx_service_mv2_audio_level_cb(void)
+{
+	if (zmx_poll_session_open) {
+		fpga_spi_write16_fast(0);
+		fpga_spi_barrier();
+		DisableIO();
+		zmx_poll_session_open = 0;
+	}
+	EnableIO();
+	fpga_spi_write16_fast(CMD_ZMX_MV2_STATUS);
+	uint16_t words = fpga_spi_read16_fast();
+	DisableIO();
+	return (int)((words & 0x7FFF) >> 1);
+}
+
 static int zmx_load_plugin()
 {
 	if (zmx_dl_handle) return 1;
@@ -209,6 +228,7 @@ static int zmx_load_plugin()
 		p_zmx_set_rom_transfer_callback = (zmx_set_rom_transfer_callback_fn)dlsym(h, "zmx_set_rom_transfer_callback");
 		p_zmx_set_mv2_callbacks = (zmx_set_mv2_callbacks_fn)dlsym(h, "zmx_set_mv2_callbacks");
 		p_zmx_set_mv2_swap_callback = (zmx_set_mv2_swap_callback_fn)dlsym(h, "zmx_set_mv2_swap_callback");
+		p_zmx_set_mv2_audio_level_callback = (zmx_set_mv2_audio_level_callback_fn)dlsym(h, "zmx_set_mv2_audio_level_callback");
 
 		if (!p_zmx_init || !p_zmx_msxread || !p_zmx_msxwrite || !p_zmx_reset) {
 			printf("[ZMX] Missing required symbols in %s\n", search_paths[i]);
@@ -289,6 +309,9 @@ void zmx_service_init(const char *rom_path)
 	}
 	if (p_zmx_set_mv2_swap_callback) {
 		p_zmx_set_mv2_swap_callback(zmx_service_mv2_swap_cb);
+	}
+	if (p_zmx_set_mv2_audio_level_callback) {
+		p_zmx_set_mv2_audio_level_callback(zmx_service_mv2_audio_level_cb);
 	}
 	p_zmx_init(path);
 	zmx_active = 1;
