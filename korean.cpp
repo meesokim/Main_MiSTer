@@ -235,28 +235,53 @@ struct TranslationEntry {
 
 static const TranslationEntry translation_dict[] = {
 	{ "System Settings", "시스템 설정" },
+	{ "System", "시스템" },
 	{ "Reset settings?", "설정을 초기화할까요?" },
-	{ "Reset Minimig?", "Minimig를 초기화할까요?" },
+	{ "Reset Minimig?", "Minimig를 리셋할까요?" },
+	{ "Reset saved mapping?", "저장된 매핑을 초기화할까요?" },
+	{ "Reset player assignment", "플레이어 할당 초기화" },
+	{ "Reset System buttons", "시스템 버튼 초기화" },
+	{ "Reset UART connection", "UART 연결 초기화" },
+	{ "Reset to Defaults", "기본값으로 초기화" },
+	{ "Reset to default", "기본값으로 초기화" },
+	{ "Reset to apply", "적용하려면 리셋" },
 	{ "Reset settings", "설정 초기화" },
 	{ "Save settings", "설정 저장" },
 	{ "Lock OSD", "OSD 잠금" },
+	{ "Define System buttons", "시스템 버튼 설정" },
+	{ "Define buttons", "버튼 설정" },
 	{ "Button/Key remap", "버튼/키 매핑" },
-	{ "Reset player assignment", "플레이어 할당 재설정" },
 	{ "Video processing", "비디오 설정" },
 	{ "DIP Switches", "DIP 스위치" },
-	{ "Core", "코어" },
+	{ "Misc. Options", "기타 옵션" },
+	{ "Select INI", "INI 선택" },
+	{ "Use dpad/cursor to select", "방향키로 선택하세요" },
+	{ "A/Enter to confirm", "A/Enter로 확인" },
+	{ "Core Volume: ", "코어 볼륨: " },
+	{ "Global Volume: ", "전체 볼륨: " },
+	{ "< Mute >", "< 음소거 >" },
+	{ "< none >", "< 없음 >" },
+	{ "Config: ", "설정: " },
+	{ "Config", "설정" },
+	{ "Core", "코어 선택" },
 	{ "Help", "도움말" },
 	{ "About", "정보" },
-	{ "Reboot (hold \x16 cold reboot)", "재부팅 (길게 누르면 콜드)" },
+	{ "Information", "시스템 정보" },
+	{ "Manual", "매뉴얼" },
+	{ "Cheats", "치트" },
+	{ "Reboot (hold \x16 cold reboot)", "재부팅 (\x16 길게: 콜드 부팅)" },
+	{ "Reboot mt32-pi", "mt32-pi 재부팅" },
+	{ "Cold reboot", "콜드 부팅" },
 	{ "Reboot", "재부팅" },
 	{ "Load preset", "프리셋 불러오기" },
+	{ "Load Slot 1 ROM", "슬롯 1 ROM 불러오기" },
 	{ "Saving...", "저장 중..." },
 	{ "Loading...", "불러오는 중..." },
+	{ "SPACE to exit", "SPACE: 닫기" },
+	{ "Ctrl+ESC to exit", "Ctrl+ESC: 닫기" },
 	{ "Select", "선택" },
-	{ "back", "뒤로" },
 	{ "Back", "뒤로" },
-	{ "exit", "종료" },
-	{ "Exit", "종료" },
+	{ "Exit", "닫기" },
 	{ "Yes", "예" },
 	{ "No", "아니오" },
 	{ "OK", "확인" },
@@ -264,103 +289,82 @@ static const TranslationEntry translation_dict[] = {
 	{ "Error", "오류" },
 	{ "Success", "성공" },
 	{ "Warning", "경고" },
-	{ "Information", "정보" },
 	{ "No files!", "파일 없음!" },
+	{ "Video filter: NearNeighbour", "비디오 필터: 기본" },
+	{ "Horz filter: ", "수평 필터: " },
+	{ "Vert filter: ", "수직 필터: " },
+	{ "Scan filter: ", "스캔 필터: " },
+	{ "Intl filter: ", "인터레이스 필터: " },
+	{ "Gamma correction - ", "감마 보정 - " },
+	{ "Shadow Mask - ", "섀도우 마스크 - " },
+	{ "Audio filter - ", "오디오 필터 - " },
+	{ "Audio filter:  ", "오디오 필터:  " },
+	{ "Audio filter", "오디오 필터" },
+	{ "UART mode (", "UART 모드 (" },
+	{ "UART Mode", "UART 모드" },
+	{ "UART Baud Rate", "UART 전송 속도" },
+	{ "mt32-pi Control", "mt32-pi 제어" },
+	{ "Change Soundfont", "사운드폰트 변경" },
 	{ "Scanlines:  ", "스캔라인:  " },
+	{ "Scanlines", "스캔라인" },
 	{ "Scale:  ", "배율:  " },
 	{ "Filter:  ", "필터:  " },
-	{ "Audio filter:  ", "오디오 필터:  " },
 	{ "Aspect ratio:  ", "화면비:  " },
 	{ "Custom aspect:  ", "사용자 지정 화면비:  " },
-	{ "Custom aspect", "사용자 화면비" },
+	{ "Custom aspect", "사용자 지정 화면비" },
 	{ "Palette:  ", "팔레트:  " },
-	{ "Scanlines", "스캔라인" },
-	{ "Audio filter", "오디오 필터" },
-	{ "Reset", "재설정" },
+	{ "Reset", "리셋" },
 	{ "Save", "저장" },
-	{ "Load", "로드" },
+	{ "Load", "불러오기" },
 	{ "Delete", "삭제" },
 	{ "Rename", "이름 변경" },
 	{ "Create Folder", "폴더 생성" },
-	{ "Create folder", "폴더 생성" },
 	{ "File Manager", "파일 관리자" },
 	{ "Options", "옵션" },
 	{ "Video", "비디오" },
-	{ "Audio", "오디오" },
-	{ "Cold reboot", "콜드 재부팅" }
+	{ "Audio", "오디오" }
 };
 
 struct DictEntry {
 	const char* english;
+	const char* korean;
 	size_t en_len;
-	char premapped_ko[128];
-	size_t premapped_len;
+	size_t ko_display_len;
+	bool is_prefix;
 };
 
 static const int dict_size = sizeof(translation_dict) / sizeof(translation_dict[0]);
 static DictEntry sorted_dict[dict_size];
 static bool dict_initialized = false;
 
+static size_t utf8_display_len(const char* s)
+{
+	size_t len = 0;
+	while (*s)
+	{
+		decode_utf8(s);
+		len++;
+	}
+	return len;
+}
+
 static void initialize_dictionary()
 {
 	if (dict_initialized) return;
 
-	// 1. Pre-render and assign permanent slots for all Korean characters in translation dictionary
-	for (int i = 0; i < dict_size; i++)
-	{
-		const char* s = translation_dict[i].korean;
-		while (*s)
-		{
-			uint32_t u_char = decode_utf8(s);
-			if (u_char >= 0xAC00 && u_char <= 0xD7A3)
-			{
-				if (!unicode_to_slot_lut[u_char - 0xAC00] && static_slot_count < KOREAN_MAX_SLOTS - 5)
-				{
-					int slot_idx = static_slot_count++;
-					uint8_t slot = (uint8_t)(KOREAN_START_SLOT + slot_idx);
-					slot_to_unicode[slot_idx] = (uint16_t)u_char;
-					unicode_to_slot_lut[u_char - 0xAC00] = slot;
-
-					unsigned char bmp[8];
-					generate_hangul_bitmap((uint16_t)u_char, bmp);
-					memcpy(charfont[slot], bmp, 8);
-				}
-			}
-		}
-	}
-
-	// 2. Pre-compile Korean translations into single-byte mapped Hangul slot sequences
+	// Build entries without permanently locking Hangul slots so all 105 slots
+	// remain dynamically available for the active OSD screen and filenames.
 	for (int i = 0; i < dict_size; i++)
 	{
 		sorted_dict[i].english = translation_dict[i].english;
+		sorted_dict[i].korean = translation_dict[i].korean;
 		sorted_dict[i].en_len = strlen(translation_dict[i].english);
-
-		char* dest = sorted_dict[i].premapped_ko;
-		char* dest_end = dest + sizeof(sorted_dict[i].premapped_ko) - 1;
-		const char* src = translation_dict[i].korean;
-
-		while (*src && dest < dest_end)
-		{
-			const char* prev_src = src;
-			uint32_t u = decode_utf8(src);
-			if (u >= 0xAC00 && u <= 0xD7A3)
-			{
-				*dest++ = (char)get_hangul_slot((uint16_t)u);
-			}
-			else
-			{
-				int bytes = src - prev_src;
-				for (int b = 0; b < bytes && dest < dest_end; b++)
-				{
-					*dest++ = prev_src[b];
-				}
-			}
-		}
-		*dest = '\0';
-		sorted_dict[i].premapped_len = dest - sorted_dict[i].premapped_ko;
+		sorted_dict[i].ko_display_len = utf8_display_len(translation_dict[i].korean);
+		char last = sorted_dict[i].en_len > 0 ? sorted_dict[i].english[sorted_dict[i].en_len - 1] : 0;
+		sorted_dict[i].is_prefix = (last == ':' || last == '-' || last == ' ' || last == '(');
 	}
 
-	// 3. Sort dictionary by english length descending (longest prefix match first)
+	// Sort dictionary by english length descending (longest match first)
 	for (int i = 0; i < dict_size - 1; i++)
 	{
 		for (int j = i + 1; j < dict_size; j++)
@@ -377,19 +381,31 @@ static void initialize_dictionary()
 	dict_initialized = true;
 }
 
+static inline bool is_trailing_menu_suffix(const char* p)
+{
+	while (*p == ' ' || (unsigned char)*p == 0x16 || (unsigned char)*p == 0x17)
+	{
+		p++;
+	}
+	return (*p == '\0');
+}
+
 static inline bool find_dict_match(const char* stripped, const DictEntry** out_entry, const char** out_remaining)
 {
-	char first = stripped[0];
-	if (!first) return false;
+	if (!stripped[0]) return false;
 
 	for (int i = 0; i < dict_size; i++)
 	{
 		const DictEntry& e = sorted_dict[i];
-		if (e.english[0] == first && strncmp(stripped, e.english, e.en_len) == 0)
+		if (strncasecmp(stripped, e.english, e.en_len) == 0)
 		{
-			*out_entry = &e;
-			*out_remaining = stripped + e.en_len;
-			return true;
+			const char* rem = stripped + e.en_len;
+			if (e.is_prefix || is_trailing_menu_suffix(rem))
+			{
+				*out_entry = &e;
+				*out_remaining = rem;
+				return true;
+			}
 		}
 	}
 	return false;
@@ -475,15 +491,17 @@ const char* translate_and_map(const char* s)
 
 	if (has_match)
 	{
-		// Copy pre-encoded Hangul slot bytes directly (0 decode, 0 lookup, 0 bitmap generation)
-		size_t ko_len = matched->premapped_len;
-		if (dest + ko_len >= dest_end) ko_len = dest_end - dest;
-		memcpy(dest, matched->premapped_ko, ko_len);
-		dest += ko_len;
+		dest = map_hangul_to_buffer(matched->korean, dest, dest_end);
 
-		// Process remaining suffix if present
+		// Keep right-arrow (\x16) column aligned when Korean text is shorter than English
 		if (remaining && *remaining)
 		{
+			if (strchr(remaining, '\x16') && matched->en_len > matched->ko_display_len)
+			{
+				size_t pad = matched->en_len - matched->ko_display_len;
+				for (size_t p = 0; p < pad && dest < dest_end; p++)
+					*dest++ = ' ';
+			}
 			dest = map_hangul_to_buffer(remaining, dest, dest_end);
 		}
 	}
