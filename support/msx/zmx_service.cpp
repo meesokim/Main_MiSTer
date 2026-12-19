@@ -63,6 +63,20 @@ static zmx_set_mv2_audio_level_callback_fn p_zmx_set_mv2_audio_level_callback = 
 
 static int zmx_active = 0;
 static int zmx_poll_session_open = 0;
+static char last_mapper_info[128] = "None";
+
+static const char *zmx_mapper_name(int id)
+{
+	switch (id & 0x07) {
+		case 0: return "KONAMI_SCC";
+		case 1: return "ASCII8";
+		case 2: return "KONAMI4";
+		case 3: return "ASCII16";
+		case 4: return "PLAIN";
+		case 5: return "GENERIC8";
+		default: return "UNKNOWN";
+	}
+}
 
 static int zmx_service_rom_transfer_cb(const unsigned char *data, unsigned int size, int mapper_type, int slot)
 {
@@ -77,8 +91,11 @@ static int zmx_service_rom_transfer_cb(const unsigned char *data, unsigned int s
 		zmx_poll_session_open = 0;
 	}
 
-	printf("[ZMX] Transferring ROM to MSX_MiSTer hardware mapper (size=%u, mapper=%d, slot=0x%02X)...\n",
-	       size, mapper_type, slot & 0xFF);
+	printf("[ZMX] Transferring ROM to MSX_MiSTer hardware mapper (size=%u, mapper=%d (%s), slot=0x%02X, mode=%s)...\n",
+	       size, mapper_type, zmx_mapper_name(mapper_type), slot & 0xFF, (slot & 0x40) ? "direct_jump" : "cold_reset");
+	snprintf(last_mapper_info, sizeof(last_mapper_info), "%s (ID %d, %uKB, slot=0x%02X, %s)",
+	         zmx_mapper_name(mapper_type), mapper_type, size / 1024, slot & 0xFF,
+	         (slot & 0x40) ? "direct_jump" : "cold_reset");
 
 	EnableIO();
 	spi_uio_cmd_cont(CMD_ZMX_ROM_START);
@@ -358,6 +375,7 @@ static void zmx_update_diagnostic_file(int enabled)
 		fprintf(fp, "Bridge Enabled (OSD [19:18]): %d\n", enabled);
 		fprintf(fp, "ZMX Service Active:          %d\n", zmx_active);
 		fprintf(fp, "Mounted Slot 1 ROM:          %s\n", last_mounted_rom);
+		fprintf(fp, "Active Hardware Mapper:      %s\n", last_mapper_info);
 		fprintf(fp, "FPGA SPI Link:               %s (status=0x%04X, magic=0x%02X)\n",
 			(magic == 0xA5) ? "OK (Magic 0xA5 confirmed)" : "WAITING / NO_REPLY (got 0x0000)",
 			last_status, magic);
@@ -511,6 +529,7 @@ void zmx_service_poll()
 void zmx_service_reset()
 {
 	printf("[ZMX] Reset requested: resetting zmxdrive mapper & slot state\n");
+	snprintf(last_mapper_info, sizeof(last_mapper_info), "None");
 	if (p_zmx_reset) p_zmx_reset();
 }
 
