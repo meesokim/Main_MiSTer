@@ -1062,6 +1062,17 @@ uint64_t getFileSize(const char *name)
 	return st.st_size;
 }
 
+static bool msx_usb_dir_usable(const char *dir, const char *usb_dir)
+{
+	if (strcasecmp(dir, "MSX") != 0) return true;
+	char chk[1088];
+	snprintf(chk, sizeof(chk), "%s/boot.vhd", usb_dir);
+	if (FileExists(chk)) return true;
+	snprintf(chk, sizeof(chk), "%s/boot.rom", usb_dir);
+	if (FileExists(chk)) return true;
+	return false;
+}
+
 static int findPrefixDir(const char *prefix, bool no_prefix_check, char *dir, size_t dir_len)
 {
 	// Searches for the core's folder in the following order:
@@ -1083,7 +1094,7 @@ static int findPrefixDir(const char *prefix, bool no_prefix_check, char *dir, si
 	for (int x = 0; x < 6; x++) {
 		if (no_prefix_check) {
 			snprintf(temp_dir, 1024, "%s%d/%s", "../usb", x, dir);
-			if (isPathDirectory(temp_dir)) {
+			if (isPathDirectory(temp_dir) && msx_usb_dir_usable(dir, temp_dir)) {
 				printf("Found USB dir: %s\n", temp_dir);
 				strncpy(dir, temp_dir, dir_len);
 				return 1;
@@ -1091,7 +1102,7 @@ static int findPrefixDir(const char *prefix, bool no_prefix_check, char *dir, si
 		}
 
 		snprintf(temp_dir, 1024, "%s%d/%s/%s", "../usb", x, prefix, dir);
-		if (isPathDirectory(temp_dir)) {
+		if (isPathDirectory(temp_dir) && msx_usb_dir_usable(dir, temp_dir)) {
 			printf("Found USB dir: %s\n", temp_dir);
 			strncpy(dir, temp_dir, dir_len);
 			return 1;
