@@ -1327,6 +1327,7 @@ void user_io_init(const char *path, const char *xml)
 	sgi_enet_stop();
 	decalpha_enet_stop();
 	xl1200_enet_stop();
+	bebox_enet_stop();
 
 	// we need to set the directory to where the XML file (MRA) is
 	// not the RBF. The RBF will be in arcade, which the user shouldn't
@@ -1450,6 +1451,7 @@ void user_io_init(const char *path, const char *xml)
 	is_sgi_family();
 	is_decalpha();
 	is_xl1200();
+	is_bebox();
 	is_marty();
 	is_pcfx();
 	is_apple3();
@@ -1553,6 +1555,7 @@ void user_io_init(const char *path, const char *xml)
 				if (is_sgi_family()) sgi_enet_start();
 				if (is_decalpha()) decalpha_enet_start();
 				if (is_xl1200()) xl1200_enet_start();
+				if (is_bebox()) bebox_enet_start();
 
 				if (xml && isXmlName(xml) == 1)
 				{
@@ -3158,7 +3161,7 @@ void user_io_send_buttons(char force)
 	if (cfg.csync) map |= CONF_CSYNC;
 	if (cfg.vga_mode_int == 1) map |= CONF_YPBPR;
 	if (cfg.forced_scandoubler) map |= CONF_FORCED_SCANDOUBLER;
-	if (cfg.hdmi_audio_96k) map |= CONF_AUDIO_96K;
+	if (video_audio_96k()) map |= CONF_AUDIO_96K;
 	if (cfg.dvi_mode == 1) map |= CONF_DVI;
 	if (cfg.hdmi_limited & 1) map |= CONF_HDMI_LIMITED1;
 	if (cfg.hdmi_limited & 2) map |= CONF_HDMI_LIMITED2;
